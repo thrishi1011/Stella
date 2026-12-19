@@ -1087,8 +1087,11 @@ class Gemini {
       if (this.taskState.hasTrackedState())
         results.at(-1).response.output +=
           "\n[Task state]\n" + this.taskState.summary();
+      const zoomFrame = this.takeZoom?.();
       let imageData = data;
-      if (data && this.annotate && this.screen.previous?.startsWith(jpeg)) {
+      if (zoomFrame?.startsWith(jpeg)) {
+        imageData = zoomFrame.slice(jpeg.length);
+      } else if (data && this.annotate && this.screen.previous?.startsWith(jpeg)) {
         const marked = await this.annotate(this.screen.previous);
         if (this.turn !== turn) return;
         if (marked?.startsWith(jpeg)) imageData = marked.slice(jpeg.length);

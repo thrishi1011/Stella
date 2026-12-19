@@ -557,23 +557,33 @@ async function media(kind, arg, fresh = false) {
   const { videoWidth: w, videoHeight: h } = video;
   const c = kind === "crop" ? document.createElement("canvas") : frameCanvas;
   const r = kind === "crop" ? arg : { x: 0, y: 0, w: 1000, h: 1000 };
-  const scale = kind === "crop" ? 1 : Math.min(1, 1440 / Math.max(w, h));
-  const width = Math.max(1, Math.round(((w * r.w) / 1000) * scale));
-  const height = Math.max(1, Math.round(((h * r.h) / 1000) * scale));
+  const cropW = (w * r.w) / 1000;
+  const cropH = (h * r.h) / 1000;
+  const upscale =
+    kind === "crop" && arg?.upscale
+      ? Math.min(3, Math.max(1, 1280 / Math.max(1, Math.max(cropW, cropH))))
+      : 1;
+  const scale = kind === "crop" ? upscale : Math.min(1, 1920 / Math.max(w, h));
+  const width = Math.max(1, Math.round(cropW * scale));
+  const height = Math.max(1, Math.round(cropH * scale));
   if (c.width !== width) c.width = width;
   if (c.height !== height) c.height = height;
   c.getContext("2d").drawImage(
     video,
     (w * r.x) / 1000,
     (h * r.y) / 1000,
-    (w * r.w) / 1000,
-    (h * r.h) / 1000,
+    cropW,
+    cropH,
     0,
     0,
     c.width,
     c.height,
   );
-  return kind === "crop" ? c.toDataURL() : c.toDataURL("image/jpeg", 0.78);
+  if (kind === "crop")
+    return arg?.format === "jpeg"
+      ? c.toDataURL("image/jpeg", 0.85)
+      : c.toDataURL();
+  return c.toDataURL("image/jpeg", 0.82);
 }
 function record(seconds) {
   const started = performance.now();

@@ -281,6 +281,8 @@ const actions = [
   "box",
   "line",
   "copy_region",
+  "zoom",
+  "read_screen",
   "record",
   "wait",
 ];
@@ -472,15 +474,18 @@ function validate(steps) {
         throw Error("Cannot double right-click");
     }
     if (
-      ["move", "label", "line", "box", "copy_region"].includes(a) ||
+      ["move", "label", "line", "box", "copy_region", "zoom"].includes(a) ||
       x != null ||
-      y != null
+      y != null ||
+      (a === "read_screen" && (w != null || h != null))
     ) {
       if (![x, y].every((n) => Number.isFinite(n) && n >= 0 && n <= 1000))
         throw Error("Invalid position");
     }
     if (
-      ["box", "line", "copy_region"].includes(a) &&
+      (["box", "line", "copy_region", "zoom"].includes(a) ||
+        (a === "read_screen" &&
+          (x != null || y != null || w != null || h != null))) &&
       (![w, h].every((n) => Number.isFinite(n) && n > 0) ||
         x + w > 1000 ||
         y + h > 1000)

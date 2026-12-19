@@ -55,4 +55,28 @@ async function checkExpect(
   return { ok: true, message: notes.join(" ") };
 }
 
-module.exports = { checkExpect };
+function cleanScreenText(words, maxChars = 2000) {
+  if (!Array.isArray(words) || !words.length) return "";
+  const secretLine =
+    /\b(?:sk-[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9]{8,}|xox[baprs]-[a-z0-9-]+|bearer\s+[a-z0-9._-]+|api[_ -]?key\s*[:=]|password\s*[:=]|passcode\s*[:=]|secret\s*[:=]|otp\s*[:=]|verification code\s*[:=])/i;
+  const lines = [];
+  let current = [];
+  for (const w of words) {
+    const t = String(w?.text || "")
+      .replace(/[\p{Cc}\p{Cf}]/gu, " ")
+      .trim();
+    if (t) current.push(t);
+    if (w?.flags & 2) {
+      if (current.length) lines.push(current.join(" "));
+      current = [];
+    }
+  }
+  if (current.length) lines.push(current.join(" "));
+  const safe = lines
+    .map((line) => (secretLine.test(line) ? "[redacted]" : line))
+    .join("\n")
+    .trim();
+  return safe.length > maxChars ? safe.slice(0, maxChars - 1) + "…" : safe;
+}
+
+module.exports = { checkExpect, cleanScreenText };

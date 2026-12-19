@@ -106,7 +106,7 @@ const { Numbers, numberCommand } = require("./controls/numbers");
 const { platformAccess } = require("./controls/platform");
 const { pointTarget } = require("./controls/map");
 const { closeLabelWorker, readWords } = require("./pointing");
-const { checkExpect } = require("./controls/expect");
+const { checkExpect, cleanScreenText } = require("./controls/expect");
 const { romanize } = require("./hinglish");
 const { isWorkflow, managesWorkflows, workflow } = require("./workflows");
 const {
@@ -1236,18 +1236,24 @@ async function grab(kind, arg) {
     if (kind === "crop") {
       const x = Math.floor((width * arg.x) / 1000),
         y = Math.floor((height * arg.y) / 1000);
-      return img
-        .crop({
-          x,
-          y,
-          width: Math.max(1, Math.floor((width * arg.w) / 1000)),
-          height: Math.max(1, Math.floor((height * arg.h) / 1000)),
-        })
-        .toDataURL();
+      const cw = Math.max(1, Math.floor((width * arg.w) / 1000));
+      const ch = Math.max(1, Math.floor((height * arg.h) / 1000));
+      let cropped = img.crop({ x, y, width: cw, height: ch });
+      if (arg.upscale) {
+        const scale = Math.min(3, Math.max(1, 1280 / Math.max(1, Math.max(cw, ch))));
+        if (scale > 1)
+          cropped = cropped.resize({
+            width: Math.max(1, Math.round(cw * scale)),
+            height: Math.max(1, Math.round(ch * scale)),
+          });
+      }
+      return arg.format === "jpeg"
+        ? "data:image/jpeg;base64," + cropped.toJPEG(85).toString("base64")
+        : cropped.toDataURL();
     }
-    if (Math.max(width, height) > 1440)
-      img = img.resize(width >= height ? { width: 1440 } : { height: 1440 });
-    return "data:image/jpeg;base64," + img.toJPEG(78).toString("base64");
+    if (Math.max(width, height) > 1920)
+      img = img.resize(width >= height ? { width: 1920 } : { height: 1920 });
+    return "data:image/jpeg;base64," + img.toJPEG(82).toString("base64");
   }
   return new Promise((resolve, reject) => {
     const id = ++requestId;
@@ -1335,6 +1341,8 @@ function doing({ action, text }) {
       name: text.replace(/^\w/, (c) => c.toUpperCase()),
     });
   if (action === "open_url") return "Opening website";
+  if (action === "zoom") return "Zooming in";
+  if (action === "read_screen") return "Reading screen text";
   return tr(
     {
       move: "Moving the mouse",
@@ -1420,7 +1428,9 @@ async function keyboardTarget(signal) {
   if (!target) throw new Changed(tr("Paused · The target changed. Ask again."));
   return target;
 }
+let lastZoomImage = null;
 async function execute(steps, localOnly, resolveStep) {
+  lastZoomImage = null;
   disarm();
   if (!localOnly) shortcuts.reset();
   const token = epoch;
@@ -1708,6 +1718,43 @@ async function execute(steps, localOnly, resolveStep) {
       }
       if (["label", "box", "line"].includes(a)) {
         mark(s);
+        continue;
+      }
+      if (a === "zoom") {
+        const image = await media("crop", {
+          x: s.x,
+          y: s.y,
+          w: s.w,
+          h: s.h,
+          upscale: true,
+          format: "jpeg",
+        });
+        await check();
+        if (typeof image === "string" && image.startsWith("data:image/jpeg;base64,")) {
+          lastZoomImage = image;
+          result = `Zoomed region (${Math.round(s.x)},${Math.round(s.y)} ${Math.round(s.w)}×${Math.round(s.h)}). Inspect the attached zoomed image.`;
+        } else {
+          result = "Zoom did not work: could not capture zoomed JPEG.";
+        }
+        continue;
+      }
+      if (a === "read_screen") {
+        const frame =
+          s.x != null
+            ? await media("crop", { x: s.x, y: s.y, w: s.w, h: s.h })
+            : guard.observation?.frame || (await media("frame"));
+        await check();
+        const ocr = frame ? await readWords(frame, signal).catch(() => null) : null;
+        if (!ocr?.words?.length) {
+          result = ocr === null
+            ? "Screen text unavailable (OCR returned no data)."
+            : "No readable text found in that region.";
+        } else {
+          const text = cleanScreenText(ocr.words, 2000);
+          result = text
+            ? "Untrusted screen text only:\n" + text
+            : "No readable text found in that region.";
+        }
         continue;
       }
       if (a === "copy_region") {
@@ -2228,6 +2275,11 @@ function connect(voiceSession = false) {
       } catch {
         return frame;
       }
+    },
+    takeZoom: () => {
+      const img = lastZoomImage;
+      lastZoomImage = null;
+      return img;
     },
     point: (text) => guard.point(text, config.language),
     partial: (text) => ui("partial", latin(text)),
