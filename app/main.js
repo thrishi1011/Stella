@@ -105,7 +105,8 @@ const taskFiles = new TaskFiles((name) => app.getPath(name));
 const { Numbers, numberCommand } = require("./controls/numbers");
 const { platformAccess } = require("./controls/platform");
 const { pointTarget } = require("./controls/map");
-const { closeLabelWorker } = require("./pointing");
+const { closeLabelWorker, readWords } = require("./pointing");
+const { checkExpect } = require("./controls/expect");
 const { romanize } = require("./hinglish");
 const { isWorkflow, managesWorkflows, workflow } = require("./workflows");
 const {
@@ -1578,6 +1579,16 @@ async function execute(steps, localOnly, resolveStep) {
         if (token === epoch)
           live?.typingPause?.(Math.round(performance.now() - verifyStart));
         if (feedback) result = [result, feedback].filter(Boolean).join(" ");
+        if (s.expect) {
+          const checkRes = await checkExpect(s.expect, {
+            frame: guard.observation?.frame,
+            readOcr: readWords,
+            activeTitle: () => frontApp()?.name || "",
+            signal,
+          });
+          if (checkRes.message)
+            result = [result, checkRes.message].filter(Boolean).join(" ");
+        }
       };
       const finishStepVerify = async (a, stepIndex) => {
         await verify();
@@ -2149,6 +2160,7 @@ function connect(voiceSession = false) {
     });
   return (live = new Client(key, {
     prepare,
+    front: frontApp,
     voiceSession,
     catalog: mode === "chatgpt" ? rememberModels : undefined,
     tr: trace,

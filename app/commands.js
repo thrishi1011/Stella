@@ -347,6 +347,23 @@ const tool = {
               type: "number",
               description: "For record: 1–15 seconds. For wait: optional 1–10 seconds (default 0.8).",
             },
+            expect: {
+              type: "object",
+              description:
+                "Optional post-step verification after the screen settles.",
+              properties: {
+                text_visible: {
+                  type: "string",
+                  description:
+                    "Visible text expected on screen (checked via local OCR).",
+                },
+                window_title_contains: {
+                  type: "string",
+                  description:
+                    "Substring expected in the active window name/title.",
+                },
+              },
+            },
             effect: {
               type: "string",
               enum: effects,
@@ -426,6 +443,24 @@ function validate(steps) {
       (!Number.isFinite(s.seconds) || s.seconds < 1 || s.seconds > 10)
     )
       throw Error("Wait 1–10 seconds");
+    if (s.expect !== undefined) {
+      if (!s.expect || typeof s.expect !== "object" || Array.isArray(s.expect))
+        throw Error("Invalid expect condition");
+      const clean = {};
+      for (const k of ["text_visible", "window_title_contains"]) {
+        if (s.expect[k] !== undefined) {
+          if (typeof s.expect[k] !== "string")
+            throw Error("Invalid expect condition");
+          const v = s.expect[k]
+            .replace(/[\p{Cc}\p{Cf}]/gu, " ")
+            .trim()
+            .slice(0, 120);
+          if (v) clean[k] = v;
+        }
+      }
+      if (!Object.keys(clean).length) throw Error("Invalid expect condition");
+      s.expect = clean;
+    }
     if (a === "click_id") {
       if (!Number.isInteger(s.id) || s.id < 1 || s.id > 200)
         throw Error("Invalid control id");

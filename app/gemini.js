@@ -13,8 +13,9 @@ const { TaskState } = require("./task-state");
 const jpeg = "data:image/jpeg;base64,";
 const frameInterval = 1000;
 
-function stepKey(s, platform = process.platform) {
+function stepKey(s, platform = process.platform, windowName = "") {
   if (!s || ["wait", "label", "box", "line"].includes(s.action)) return null;
+  const winSuffix = windowName ? "@w:" + String(windowName).trim().toLowerCase() : "";
   if (s.action === "press") {
     const text =
       platform === "darwin"
@@ -22,13 +23,22 @@ function stepKey(s, platform = process.platform) {
         : s.text.replace(/\bprimary\+/g, "ctrl+");
     return "press:" + text;
   }
+  if (s.action === "click_id") {
+    return "click_id:" + s.id + winSuffix;
+  }
   if (s.action.includes("click")) {
-    if (s.target) return s.action + ":target:" + s.target.trim().toLowerCase();
+    if (s.target)
+      return s.action + ":target:" + s.target.trim().toLowerCase() + winSuffix;
     if (Number.isFinite(s.x) && Number.isFinite(s.y))
       return (
-        s.action + ":pos:" + Math.round(s.x / 12) + "," + Math.round(s.y / 12)
+        s.action +
+        ":pos:" +
+        Math.round(s.x / 12) +
+        "," +
+        Math.round(s.y / 12) +
+        winSuffix
       );
-    return s.action;
+    return s.action + winSuffix;
   }
   if (s.action === "open" || s.action === "open_app" || s.action === "open_url")
     return s.action + ":" + String(s.text || "").toLowerCase();
@@ -44,7 +54,7 @@ function repeatLimit(key) {
     /^press:(?:ctrl|primary|meta)\+[tn]$/.test(key)
   )
     return 2;
-  if (key.includes("click")) return 6;
+  if (key.includes("click")) return 4;
   return 16;
 }
 
@@ -808,18 +818,29 @@ class Gemini {
     }
     // Live providers can retry an action with a new call ID before the
     // updated screen arrives. Don't apply an identical input twice.
+    const activeWindow =
+      typeof this.front === "function" ? this.front()?.id || "" : "";
     const repeat =
       batches.flat().some((s) => s.action !== "wait") &&
       isDeepStrictEqual(turn.previous, batches);
+    turn.attempts ??= new Map();
     const loopKeys = batches
       .flat()
-      .map((s) => stepKey(s))
+      .map((s) => stepKey(s, process.platform, activeWindow))
       .filter(Boolean);
+    const failedLoopKeys = loopKeys.filter(
+      (k) =>
+        (turn.attempts.get(k)?.failed || 0) >= 2 ||
+        this.taskState.getFailures(k) >= 2,
+    );
+    const overTotalKeys = loopKeys.filter(
+      (k) => (turn.attempts.get(k)?.total || 0) >= repeatLimit(k),
+    );
     const repeatedLoop =
       !single &&
       !turn.retriedMiss &&
-      loopKeys.length > 0 &&
-      loopKeys.every((k) => (turn.history?.get(k) || 0) >= repeatLimit(k));
+      (failedLoopKeys.length > 0 || overTotalKeys.length > 0);
+    const forceBrainForLoop = overTotalKeys.length > 0;
     if ((repeat && turn.skipped) || (repeatedLoop && turn.loopSkipped)) {
       this.turn = null;
       clearTimeout(this.timer);
@@ -866,25 +887,68 @@ class Gemini {
               { action: "label", text: turn.target, ...point },
             ]);
         }
+        // Increment attempt counts BEFORE executing so failures/no-change loops count.
+        if (!skip) {
+          for (const s of input) {
+            const k = stepKey(s, process.platform, activeWindow);
+            if (!k) continue;
+            const entry = turn.attempts.get(k) || { total: 0, failed: 0 };
+            entry.total += 1;
+            turn.attempts.set(k, entry);
+          }
+        }
+        const blockedMsg = failedLoopKeys.length
+          ? `Loop blocked: already tried [${[...new Set(failedLoopKeys)].join(", ")}] 2 times with no change or failure. The duplicate was skipped. Choose a DIFFERENT strategy now (another control id, keyboard, scroll, read_screen, or call plan_task).`
+          : `Loop blocked: already tried [${[...new Set(overTotalKeys)].join(", ")}] repeatedly. The duplicate was skipped. Inspect the current screen and move to a different step or strategy instead of repeating it.`;
         const output = skip
           ? repeatedLoop
-            ? "This action already ran. The duplicate was skipped. Inspect the current screen and move to the next step of the task instead of repeating it."
+            ? blockedMsg
             : "This action already ran. The duplicate was skipped. Stop and wait for a new request."
           : await this.act(input);
+        const expectFailed =
+          typeof output === "string" &&
+          output.includes('Expected "') &&
+          output.includes(" not visible.");
         const failed =
           typeof output === "string" &&
-          (output.includes(missedClick) || output.includes(" did not work:"));
+          (output.includes(missedClick) ||
+            output.includes(" did not work:") ||
+            expectFailed);
         const noChange =
           typeof output === "string" && output.includes("No visible change");
-        if (!skip && !failed && !noChange) {
+        const missed =
+          typeof output === "string" && output.includes(missedClick);
+        if (!skip) {
+          const outcome = missed
+            ? "missed"
+            : expectFailed
+              ? "expect_failed"
+              : failed
+                ? "failed"
+                : noChange
+                  ? "unchanged"
+                  : "ok";
           for (const s of input) {
-            const k = stepKey(s);
-            if (k) turn.history.set(k, (turn.history.get(k) || 0) + 1);
+            const k = stepKey(s, process.platform, activeWindow);
+            if (k) {
+              if (failed || noChange) {
+                const entry = turn.attempts.get(k) || { total: 1, failed: 0 };
+                entry.failed += 1;
+                turn.attempts.set(k, entry);
+                this.taskState.recordFailure(k);
+              } else {
+                turn.history.set(k, (turn.history.get(k) || 0) + 1);
+              }
+            }
+            this.taskState.recordAction({
+              step: k || s.action,
+              target: s.target || s.text || "",
+              result: typeof output === "string" ? output.slice(0, 120) : "",
+              outcome,
+            });
           }
         }
         if (failed && batches.length === 1) turn.previous = null;
-        const missed =
-          typeof output === "string" && output.includes(missedClick);
         // A moved button can have the same label on the refreshed screen.
         // Only a single unsent click can be reissued, never a partial batch.
         if (
@@ -951,9 +1015,11 @@ class Gemini {
         !single &&
         typeof this.brain === "function" &&
         (turn.autoBrain || 0) < 5 &&
-        (lastOut.includes(" did not work:") ||
+        (forceBrainForLoop ||
+          lastOut.includes(" did not work:") ||
           lastOut.includes("No visible change") ||
           lastOut.includes(missedClick) ||
+          lastOut.includes(" not visible.") ||
           lastOut.includes("Remaining actions were skipped"))
       ) {
         turn.autoBrain = (turn.autoBrain || 0) + 1;
