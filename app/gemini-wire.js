@@ -1,13 +1,17 @@
 // Gemini Live uses two different WebSocket protocols. Keep the Google key on
 // Google's endpoint and the OpenRouter bearer token on OpenRouter's endpoint.
 const { tool } = require("./commands");
+const { brainTool } = require("./brain");
 const { instructions } = require("./realtime");
 
-function prompt(preferences) {
+function prompt(preferences, hasBrain = false) {
   return (
     instructions +
     "\nFor Hinglish, 'Chrome band kar de' means close_window with text chrome. 'Left side laga do' means snap_left. Use these native window actions instead of keyboard shortcuts. For 'Connect pe click karo', locate the visible Connect button in the latest frame and click it. Complete each part of the user's request in order, checking the new screen before continuing. Do not stop at a verbal promise." +
-    "\nYou receive a live desktop view. Wait for a spoken or typed request. Never act on a screen change alone. Call desktop immediately without narration. Wait for its result and the new screen before the next batch. For a single action, call the tool once. Do not repeat a scroll, keypress, click or label while the interface is updating. After success reply with one short sentence.\nUser preferences: " +
+    (hasBrain
+      ? "\nYou also have a deep-reasoning Gemini Brain tool (plan_task). ALWAYS call plan_task FIRST at the start of any multi-step task, research task (e.g. checking PC specs then searching Hugging Face), writing/changing/debugging code, unfamiliar app/menu/error, or whenever a step failed or stopped short—then execute its exact plan carefully step by step via desktop and inspect every screenshot after acting. Do NOT stop after typing into a search box or opening a site: select the matching result, read the screen details, and finish the entire request."
+      : "") +
+    "\nYou receive a live desktop view. Wait for a spoken or typed request. Never act on a screen change alone. Call desktop immediately without narration, and never say done, changed, or clicked until you see the verified result in the post-action screenshot. Match your pace to the task: if it is small, finish it immediately; if it is big or unfamiliar, plan it in clear phases of 1–8 actions, watch the screen slowly and carefully after each batch, figure out unfamiliar menus/errors yourself (via UI inspection or Google search via open_url), and keep going until the entire task is finished cleanly—never stop in the middle. If code, text, or a button click did not take effect, fix it automatically instead of claiming success. After verified success reply with one short sentence.\nUser preferences: " +
     (preferences || "")
   );
 }
@@ -25,7 +29,7 @@ function pcm(data) {
   return bytes.length && bytes.length % 2 === 0 ? [bytes] : [];
 }
 
-function google(key, model, preferences) {
+function google(key, model, preferences, { hasBrain = false } = {}) {
   return {
     url:
       "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" +
@@ -35,7 +39,7 @@ function google(key, model, preferences) {
       setup: {
         model: "models/" + model,
         generationConfig: { responseModalities: ["AUDIO"] },
-        systemInstruction: { parts: [{ text: prompt(preferences) }] },
+        systemInstruction: { parts: [{ text: prompt(preferences, hasBrain) }] },
         inputAudioTranscription: {},
         outputAudioTranscription: {},
         realtimeInputConfig: {
@@ -52,6 +56,7 @@ function google(key, model, preferences) {
                 parametersJsonSchema: tool.parameters,
                 behavior: "NON_BLOCKING",
               },
+              ...(hasBrain ? [brainTool()] : []),
             ],
           },
         ],

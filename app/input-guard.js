@@ -48,12 +48,23 @@ function alignWindowsPointer(target, current, screen, move, mode) {
   const atTarget = (p) => p.x === target.x && p.y === target.y;
   if (atTarget(current)) return;
   const physical = screen.dipToScreenPoint(target);
+  const expected = screen.screenToDipPoint
+    ? screen.screenToDipPoint(physical)
+    : target;
+  // Electron's screenToDipPoint returns floats on fractional DPI (e.g. 1.25x),
+  // while getCursorScreenPoint returns floored or rounded integer DIPs.
+  const coordMatches = (actual, exact) =>
+    actual === exact ||
+    (screen.screenToDipPoint &&
+      (actual === Math.floor(exact) || actual === Math.round(exact)));
+  const matches = (p) =>
+    coordMatches(p.x, expected.x) && coordMatches(p.y, expected.y);
   move(physical);
   const observed = screen.getCursorScreenPoint();
-  if (atTarget(observed)) return;
+  if (matches(observed)) return;
   if (mode && !movedDuringAction(mode, target, observed)) {
     move(physical);
-    if (atTarget(screen.getCursorScreenPoint())) return;
+    if (matches(screen.getCursorScreenPoint())) return;
   }
   throw Error("Paused · The pointer moved off target");
 }
@@ -96,13 +107,19 @@ function windowsTyping(held) {
 // receiving window time to process each code point, including surrogate pairs.
 // The caller must supply the window selected before any approval wait.
 async function typeWindowsText(text, driver, check, delay, target) {
-  for (const character of text) {
+  const normalized =
+    typeof driver.press === "function" ? text.replace(/\r\n/g, "\n") : text;
+  for (const character of normalized) {
     await check();
     if (!target || driver.active() !== target)
       throw Object.assign(Error("Paused · The target changed. Ask again."), {
         changed: true,
       });
-    await driver.type(character);
+    if (typeof driver.press === "function" && character === "\n")
+      await driver.press("enter");
+    else if (typeof driver.press === "function" && character === "\t")
+      await driver.press("tab");
+    else await driver.type(character);
     await delay(15);
   }
 }

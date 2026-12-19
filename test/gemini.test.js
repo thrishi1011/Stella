@@ -1263,3 +1263,152 @@ test("only unique, confident, whole lines can refine a label", () => {
   assert.deepEqual(link(copy), { x: 150, y: 200 });
   assert.equal(link([...copy, ...copyLink]), null);
 });
+
+test("Gemini blocks non-consecutive tab-opening loops within a single turn", async (t) => {
+  const { bot, actions, answers } = setup(t);
+  const ws = await start(bot);
+  await bot.ask("Open Chrome and write C++ code");
+  const sendStep = async (id, step) => {
+    ws.message({
+      toolCall: {
+        functionCalls: [{ id, name: "desktop", args: { steps: [step] } }],
+      },
+    });
+    await flush();
+    ws.message({ serverContent: { turnComplete: true } });
+  };
+  await sendStep("1", { action: "press", text: "ctrl+t" });
+  await sendStep("2", { action: "wait" });
+  await sendStep("3", { action: "press", text: "primary+t" });
+  await sendStep("4", { action: "press", text: "ctrl+t" });
+  assert.equal(actions.filter((s) => s[0].action === "press").length, 2);
+  assert.match(
+    ws.sent.at(-1).toolResponse.functionResponses[0].response.output,
+    /duplicate was skipped/,
+  );
+  await sendStep("5", { action: "press", text: "primary+t" });
+  assert.equal(actions.filter((s) => s[0].action === "press").length, 2);
+  assert.match(answers.at(-1), /Paused/);
+});
+
+test("Gemini voice activity start without interruption does not abort an in-flight tool", async (t) => {
+  let release;
+  let stoppedAudio = 0;
+  const { bot, cancelled } = setup(t, "gemini", {
+    act: () => new Promise((resolve) => (release = resolve)),
+    stopAudio: () => stoppedAudio++,
+  });
+  const ws = await start(bot);
+  bot.audio(Buffer.alloc(640));
+  await bot.receive({ spoken: true, transcript: "Write C++ code" });
+  const pending = bot.receive({ calls: [call] });
+  await flush();
+  ws.message({ voiceActivity: { type: "ACTIVITY_START" } });
+  assert.equal(cancelled(), 0);
+  assert.equal(stoppedAudio, 1);
+  release("Executed");
+  await pending;
+  assert.equal(cancelled(), 0);
+});
+
+test("failed tool attempts do not count as completed repeats when retrying in the same turn", async (t) => {
+  let runs = 0;
+  const { bot, actions } = setup(t, "gemini", {
+    act: async (steps) => {
+      runs++;
+      if (runs === 1)
+        return "The click step did not work: No control. Look at the new screenshot and fix it.";
+      return "Executed";
+    },
+  });
+  const ws = await start(bot);
+  await bot.ask("Click Run");
+  const step = { action: "click", x: 700, y: 200, target: "Run" };
+  const send = async (id) => {
+    ws.message({
+      toolCall: { functionCalls: [{ id, name: "desktop", args: { steps: [step] } }] },
+    });
+    await flush();
+    ws.message({ serverContent: { turnComplete: true } });
+  };
+  await send("try-1");
+  await send("try-2");
+  assert.equal(runs, 2);
+});
+
+test("long multi-step tasks continue past 45 tool rounds without stopping mid-task", async (t) => {
+  let runs = 0;
+  const { bot, answers } = setup(t, "gemini", {
+    act: async () => {
+      runs++;
+      return "Executed";
+    },
+  });
+  const ws = await start(bot);
+  await bot.ask("Complete long coding and testing workflow");
+  for (let i = 1; i <= 45; i++) {
+    ws.message({
+      toolCall: {
+        functionCalls: [
+          {
+            id: "step-" + i,
+            name: "desktop",
+            args: { steps: [{ action: "click", x: (i * 17) % 900 + 50, y: 300 }] },
+          },
+        ],
+      },
+    });
+    await flush();
+    ws.message({ serverContent: { turnComplete: true } });
+  }
+  assert.equal(runs, 45);
+  assert.equal(answers.length, 0);
+  ws.message({
+    serverContent: {
+      modelTurn: { parts: [] },
+      outputTranscription: { text: "Completed the whole workflow." },
+      turnComplete: true,
+    },
+  });
+  await flush();
+  assert.equal(answers[0], "Completed the whole workflow.");
+});
+
+test("Gemini Live lets the model replan instead of failing on >8 step long batches or unsupported shortcuts", async (t) => {
+  const { bot, actions, errors, answers } = setup(t, "gemini");
+  const ws = await start(bot);
+  await bot.ask("Build and run a multi-step project");
+  const oversized = Array.from({ length: 9 }, () => ({ action: "wait" }));
+  ws.message({
+    toolCall: {
+      functionCalls: [{ id: "big-1", name: "desktop", args: { steps: oversized } }],
+    },
+  });
+  await flush();
+  assert.deepEqual(errors, []);
+  assert.equal(actions.length, 0);
+  const reply = ws.sent.at(-1).toolResponse.functionResponses[0].response.output;
+  assert.match(reply, /1–8 actions/);
+
+  ws.message({
+    toolCall: {
+      functionCalls: [{ id: "bad-key", name: "desktop", args: { steps: [{ action: "press", text: "f5" }] } }],
+    },
+  });
+  await flush();
+  assert.deepEqual(errors, []);
+  assert.match(
+    ws.sent.at(-1).toolResponse.functionResponses[0].response.output,
+    /unsupported shortcut/,
+  );
+
+  ws.message({
+    toolCall: {
+      functionCalls: [{ id: "ok-1", name: "desktop", args: { steps: [{ action: "open_app", text: "notepad" }] } }],
+    },
+  });
+  await flush();
+  assert.equal(actions.length, 1);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(answers, []);
+});

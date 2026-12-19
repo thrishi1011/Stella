@@ -335,3 +335,45 @@ test("a stream that outlasts the request deadline reports a timeout", async () =
   await client.ask("What is on screen?");
   assert.deepEqual(errors, ["Custom gateway 响应超时。请重试。"]);
 });
+
+test("ChatCompletions lets the model replan instead of failing on oversized batches", async () => {
+  const errors = [];
+  const replies = [
+    toolResponse(
+      JSON.stringify({
+        steps: Array.from({ length: 9 }, () => ({ action: "wait" })),
+      }),
+    ),
+    Response.json({
+      choices: [
+        {
+          message: {
+            role: "assistant",
+            tool_calls: [
+              {
+                id: "call-2",
+                type: "function",
+                function: {
+                  name: "desktop",
+                  arguments: JSON.stringify({ steps: [{ action: "wait" }] }),
+                },
+              },
+            ],
+          },
+        },
+      ],
+    }),
+    Response.json({
+      choices: [{ message: { role: "assistant", content: "Finished." } }],
+    }),
+  ];
+  const client = makeClient(async () => replies.shift(), errors);
+  const done = [];
+  const acted = [];
+  client.done = (m) => done.push(m);
+  client.act = async (steps) => acted.push(steps);
+  await client.ask("Do a long task");
+  assert.deepEqual(errors, []);
+  assert.equal(acted.length, 1);
+  assert.deepEqual(done, ["Finished."]);
+});

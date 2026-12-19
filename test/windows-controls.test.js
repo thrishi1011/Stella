@@ -305,3 +305,39 @@ test("Windows cannot proceed after cancellation during an async check", async ()
   assert.equal(await result, false);
   assert.equal(child.lines.length, 1);
 });
+
+test("persistent Windows UIA adapter reuses one worker across snapshot and matches", async () => {
+  const { createPersistentAdapter } = require("../app/controls/windows");
+  let spawns = 0;
+  let proc;
+  const adapter = createPersistentAdapter((file, args, options) => {
+    spawns++;
+    const child = new EventEmitter();
+    child.exitCode = null;
+    child.stdin = new PassThrough();
+    child.stdout = new PassThrough();
+    child.lines = [];
+    child.stdin.on("data", (chunk) => {
+      for (const line of chunk.toString().split(/\r?\n/)) {
+        if (line) child.lines.push(line);
+      }
+      if (child.lines.length === 1)
+        child.stdout.write(JSON.stringify(snapshot) + "\n");
+      else if (child.lines.length === 2)
+        child.stdout.write(JSON.stringify(snapshot) + "\n");
+    });
+    child.kill = () => {
+      child.exitCode = 1;
+      child.emit("close", 1);
+    };
+    proc = child;
+    queueMicrotask(() => child.stdout.write("READY\n"));
+    return child;
+  });
+  const snap = await adapter.snapshot();
+  assert.deepEqual(snap, snapshot);
+  const ok = await adapter.matches(target);
+  assert.equal(ok, true);
+  assert.equal(spawns, 1);
+  proc.kill();
+});

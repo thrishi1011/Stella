@@ -50,6 +50,8 @@ const mutates = (s) =>
     "press",
     "scroll",
     "open",
+    "open_app",
+    "open_url",
     "gmail_compose",
     "attach_file",
     ...require("../window-control").operations,
@@ -326,6 +328,7 @@ class Guard {
   ) {
     const { signal, observation } = this;
     this.cached = null;
+    this.beforeApp = this.front?.()?.id || null;
     signal.throwIfAborted();
     if (this.unverified && !observation?.map && mutates(step))
       throw halt(
@@ -509,6 +512,11 @@ class Guard {
       // Windows verified the same control at the actual click point. Hover
       // effects from our own cursor can change its pixels without moving it.
       if (point) return;
+    }
+    if (!target && !reviewed && this.reviewMode() === "never" && point) {
+      if (this.beforeApp && this.front?.()?.id !== this.beforeApp)
+        stale(reviewed);
+      return;
     }
     signal.throwIfAborted();
     const now = await this.read();

@@ -333,3 +333,74 @@ test("Windows retries transient stick drift once and requires an exact final cur
     assert.deepEqual(moves, Array(attempts).fill(point(-1000, 600)));
   }
 });
+
+test("Windows pointer alignment tolerates fractional DPI round-trips and typing sends enter/tab", async () => {
+  const target = point(501, 300);
+  const rounded = point(500, 300);
+  const moves = [];
+  const screen = {
+    dipToScreenPoint: ({ x, y }) =>
+      point(Math.round(x * 1.25), Math.round(y * 1.25)),
+    screenToDipPoint: ({ x, y }) =>
+      point(Math.floor(x / 1.25), Math.floor(y / 1.25)),
+    getCursorScreenPoint: () => rounded,
+  };
+  assert.doesNotThrow(() =>
+    alignWindowsPointer(target, point(499, 300), screen, (p) => moves.push(p)),
+  );
+  assert.equal(moves.length, 1);
+
+  const sent = [];
+  await typeWindowsText(
+    "a\r\n\tb",
+    {
+      active: () => 1n,
+      type: (c) => sent.push(["type", c]),
+      press: (k) => sent.push(["press", k]),
+    },
+    () => {},
+    () => {},
+    1n,
+  );
+  assert.deepEqual(sent, [
+    ["type", "a"],
+    ["press", "enter"],
+    ["press", "tab"],
+    ["type", "b"],
+  ]);
+});
+
+test("Windows pointer alignment tolerates unrounded Electron screenToDipPoint floats at 125% DPI", () => {
+  const target = point(9, 100);
+  // Real Electron on 1.25x Windows returns 8.800000190734863 while cursor APIs return integer DIPs (8 or 9).
+  const unrounded = point(8.800000190734863, 100);
+  for (const cursorPoint of [point(8, 100), point(9, 100)]) {
+    const moves = [];
+    const screen = {
+      dipToScreenPoint: ({ x, y }) =>
+        point(Math.round(x * 1.25), Math.round(y * 1.25)),
+      screenToDipPoint: () => unrounded,
+      getCursorScreenPoint: () => cursorPoint,
+    };
+    assert.doesNotThrow(() =>
+      alignWindowsPointer(
+        target,
+        point(5, 100),
+        screen,
+        (p) => moves.push(p),
+        "standard",
+      ),
+    );
+    assert.equal(moves.length, 1);
+  }
+  const drifted = {
+    dipToScreenPoint: ({ x, y }) =>
+      point(Math.round(x * 1.25), Math.round(y * 1.25)),
+    screenToDipPoint: () => unrounded,
+    getCursorScreenPoint: () => point(11, 100),
+  };
+  assert.throws(
+    () => alignWindowsPointer(target, point(5, 100), drifted, () => {}, "standard"),
+    /off target/,
+  );
+});

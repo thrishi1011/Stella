@@ -45,7 +45,14 @@ const variables = {
 function takeProviderEnvironment(env) {
   const settings = Object.create(null);
   const names = new Set(Object.values(variables));
-  for (const name of [...names, "OPENSKY_CUSTOM_BASE_URL", "OPENSKY_MODEL"]) {
+  for (const name of [
+    ...names,
+    "OPENSKY_CUSTOM_BASE_URL",
+    "OPENSKY_MODEL",
+    "GEMINI_BRAIN_API_KEY",
+    "GEMINI_BRAIN_MODEL",
+    "GEMINI_BRAIN_EFFORT",
+  ]) {
     if (env[name] !== undefined) settings[name] = env[name];
   }
   // Windows names are case-insensitive. A spread copy of process.env isn't.

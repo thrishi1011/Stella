@@ -1,7 +1,7 @@
 const WebSocket = require("ws");
 const { isDeepStrictEqual } = require("node:util");
 const { setTimeout: delay } = require("node:timers/promises");
-const { validate, local } = require("./commands");
+const { validate, local, recoverableToolError } = require("./commands");
 const { matchLabel, readWords } = require("./pointing");
 const { isLoud } = require("./speech");
 const { google, router } = require("./gemini-wire");
@@ -11,6 +11,41 @@ const { missedClick } = require("./controls/guard");
 
 const jpeg = "data:image/jpeg;base64,";
 const frameInterval = 1000;
+
+function stepKey(s, platform = process.platform) {
+  if (!s || ["wait", "label", "box", "line"].includes(s.action)) return null;
+  if (s.action === "press") {
+    const text =
+      platform === "darwin"
+        ? s.text
+        : s.text.replace(/\bprimary\+/g, "ctrl+");
+    return "press:" + text;
+  }
+  if (s.action.includes("click")) {
+    if (s.target) return s.action + ":target:" + s.target.trim().toLowerCase();
+    if (Number.isFinite(s.x) && Number.isFinite(s.y))
+      return (
+        s.action + ":pos:" + Math.round(s.x / 12) + "," + Math.round(s.y / 12)
+      );
+    return s.action;
+  }
+  if (s.action === "open" || s.action === "open_app" || s.action === "open_url")
+    return s.action + ":" + String(s.text || "").toLowerCase();
+  return s.action + ":" + (s.text ?? s.dy ?? "");
+}
+
+function repeatLimit(key) {
+  if (
+    key.startsWith("open:") ||
+    key.startsWith("open_app:") ||
+    key.startsWith("open_url:") ||
+    key.startsWith("type:") ||
+    /^press:(?:ctrl|primary|meta)\+[tn]$/.test(key)
+  )
+    return 2;
+  if (key.includes("click")) return 6;
+  return 16;
+}
 
 // Before the socket opens, a transport error says nothing about the API key.
 // Match only known codes. The error text can contain a credential or URL.
@@ -121,6 +156,7 @@ class Gemini {
       key,
       this.model,
       this.preferences,
+      { hasBrain: typeof this.brain === "function" },
     );
     this.rate = this.wire.rate;
     this.seen = new Set();
@@ -407,6 +443,16 @@ class Gemini {
     if (e.cost != null) this.cost?.(e.cost);
     if (e.started) this.speaking = true;
     if (
+      this.turn?.pending &&
+      e.started &&
+      !e.interrupted &&
+      !e.cancelled?.some((id) => this.turn?.pending?.has(id)) &&
+      !e.transcript?.trim()
+    ) {
+      this.stopAudio?.();
+      return;
+    }
+    if (
       e.started ||
       e.interrupted ||
       e.cancelled?.some((id) => this.turn?.pending?.has(id))
@@ -486,7 +532,7 @@ class Gemini {
     if (single && turn.pending) return;
     // A call that overlaps a running one, or one past the step limit, is
     // answered as skipped. Closing the session would end hands-free voice.
-    if (turn.pending || turn.rounds + calls.length > 40) {
+    if (turn.pending || turn.rounds + calls.length > 120) {
       const fresh = calls.filter((c) => typeof c.id === "string" && c.id);
       for (const c of fresh) this.seen.add(c.id);
       const output = turn.pending
@@ -512,6 +558,92 @@ class Gemini {
       return;
     }
     const ids = new Set();
+    const brainCalls =
+      typeof this.brain === "function"
+        ? calls.filter((c) => c?.name === "plan_task")
+        : [];
+    if (brainCalls.length && !single) {
+      for (const c of calls) {
+        if (
+          !["desktop", "plan_task"].includes(c.name) ||
+          typeof c.id !== "string" ||
+          !c.id ||
+          ids.has(c.id) ||
+          this.seen.has(c.id)
+        )
+          throw Error("Invalid Gemini Live tool call.");
+        ids.add(c.id);
+      }
+      if ((turn.brainRounds || 0) >= 12 || turn.rounds + calls.length > 120) {
+        for (const id of ids) this.seen.add(id);
+        this.deadline(turn);
+        for (const message of this.wire.results(
+          calls.map((c) => ({
+            id: c.id,
+            name: c.name,
+            response: {
+              output: "You already have a plan. Execute the next desktop step now.",
+            },
+          })),
+          null,
+          true,
+        ))
+          this.send(message);
+        return;
+      }
+      turn.brainRounds = (turn.brainRounds || 0) + 1;
+      turn.pending = ids;
+      turn.toolTurn = this.direct;
+      turn.rounds += calls.length;
+      for (const id of ids) this.seen.add(id);
+      try {
+        this.deadline(turn);
+        const data = await this.screen.update(this.direct);
+        if (this.turn !== turn) return;
+        const results = [];
+        for (const c of calls) {
+          if (c.name !== "plan_task") {
+            results.push({
+              id: c.id,
+              name: c.name,
+              response: {
+                output: "Skipped: execute after reading the plan_task output.",
+              },
+            });
+            continue;
+          }
+          let advice;
+          try {
+            advice = await this.brain({
+              goal: String(c.args?.goal || turn.heard || "Complete the user request"),
+              context: String(c.args?.context || ""),
+              frame: this.screen.previous,
+              signal: turn.controller.signal,
+            });
+          } catch (err) {
+            console.warn("[stella] brain error:", err?.message || err);
+            advice =
+              "Brain unavailable (" +
+              String(err?.message || "error") +
+              "). Inspect the screenshot and continue directly with desktop.";
+          }
+          if (this.turn !== turn) return;
+          results.push({
+            id: c.id,
+            name: "plan_task",
+            response: { output: advice || "Inspect the screen and proceed." },
+          });
+        }
+        this.status("Thinking…");
+        turn.pending = null;
+        this.deadline(turn);
+        for (const message of this.wire.results(results, data)) this.send(message);
+      } catch (e) {
+        if (this.turn === turn) throw e;
+      }
+      return;
+    }
+    let replan;
     const batches = calls.map((c) => {
       if (
         c.name !== "desktop" ||
@@ -534,8 +666,30 @@ class Gemini {
         /^alt\s*\+\s*f4$/i.test(steps[0].text)
       )
         return validate([turn.builtin]);
-      return validate(c.args?.steps);
+      try {
+        return validate(steps);
+      } catch (error) {
+        const hint = !single && (turn.replan || 0) < 3 && recoverableToolError(steps, error);
+        if (!hint) throw error;
+        replan ??= hint;
+        return null;
+      }
     });
+    if (replan) {
+      turn.replan = (turn.replan || 0) + 1;
+      for (const id of ids) this.seen.add(id);
+      const data = this.screen?.previous?.startsWith(jpeg)
+        ? this.screen.previous.slice(jpeg.length)
+        : null;
+      this.deadline(turn);
+      for (const message of this.wire.results(
+        calls.map((c) => ({ id: c.id, name: "desktop", response: { output: replan } })),
+        data,
+        !data,
+      ))
+        this.send(message);
+      return;
+    }
     if (!this.screen.previous && this.streaming && this.screen.reading) {
       await this.screen.reading;
       if (this.turn !== turn || turn.pending) return;
@@ -566,7 +720,16 @@ class Gemini {
     const repeat =
       batches.flat().some((s) => s.action !== "wait") &&
       isDeepStrictEqual(turn.previous, batches);
-    if (repeat && turn.skipped) {
+    const loopKeys = batches
+      .flat()
+      .map((s) => stepKey(s))
+      .filter(Boolean);
+    const repeatedLoop =
+      !single &&
+      !turn.retriedMiss &&
+      loopKeys.length > 0 &&
+      loopKeys.every((k) => (turn.history?.get(k) || 0) >= repeatLimit(k));
+    if ((repeat && turn.skipped) || (repeatedLoop && turn.loopSkipped)) {
       this.turn = null;
       clearTimeout(this.timer);
       this.done("Paused a repeated action. Ask to continue.");
@@ -575,6 +738,8 @@ class Gemini {
     }
     turn.previous = batches;
     turn.skipped = repeat;
+    turn.loopSkipped = repeatedLoop;
+    turn.history ??= new Map();
     turn.pending = ids;
     turn.toolTurn = this.direct;
     turn.rounds += calls.length;
@@ -600,7 +765,7 @@ class Gemini {
           });
           continue;
         }
-        const skip = repeat || (i > 0 && single);
+        const skip = repeat || repeatedLoop || (i > 0 && single);
         let input = steps;
         if (!skip && turn.target && turn.reading) {
           const point = await turn.reading;
@@ -611,8 +776,22 @@ class Gemini {
             ]);
         }
         const output = skip
-          ? "This action already ran. The duplicate was skipped. Stop and wait for a new request."
+          ? repeatedLoop
+            ? "This action already ran. The duplicate was skipped. Inspect the current screen and move to the next step of the task instead of repeating it."
+            : "This action already ran. The duplicate was skipped. Stop and wait for a new request."
           : await this.act(input);
+        const failed =
+          typeof output === "string" &&
+          (output.includes(missedClick) || output.includes(" did not work:"));
+        const noChange =
+          typeof output === "string" && output.includes("No visible change");
+        if (!skip && !failed && !noChange) {
+          for (const s of input) {
+            const k = stepKey(s);
+            if (k) turn.history.set(k, (turn.history.get(k) || 0) + 1);
+          }
+        }
+        if (failed && batches.length === 1) turn.previous = null;
         const missed =
           typeof output === "string" && output.includes(missedClick);
         // A moved button can have the same label on the refreshed screen.
@@ -673,8 +852,37 @@ class Gemini {
         return;
       }
       this.arm();
+      this.deadline(turn);
       const data = await this.screen.update(this.direct);
       if (this.turn !== turn) return;
+      const lastOut = String(results.at(-1)?.response?.output || "");
+      if (
+        !single &&
+        typeof this.brain === "function" &&
+        (turn.autoBrain || 0) < 5 &&
+        (lastOut.includes(" did not work:") ||
+          lastOut.includes("No visible change") ||
+          lastOut.includes(missedClick) ||
+          lastOut.includes("Remaining actions were skipped"))
+      ) {
+        turn.autoBrain = (turn.autoBrain || 0) + 1;
+        try {
+          console.warn("[stella] brain auto-escalating after:", lastOut.slice(0, 90));
+          const advice = await this.brain({
+            goal: turn.heard || "Complete the task and fix the failed step",
+            context: lastOut,
+            frame: this.screen.previous,
+            signal: turn.controller.signal,
+          });
+          if (this.turn !== turn) return;
+          if (advice)
+            results.at(-1).response.output +=
+              "\n[Gemini Brain Guidance]:\n" + advice;
+          this.status("Thinking…");
+        } catch (err) {
+          console.warn("[stella] brain auto-escalation failed:", err?.message || err);
+        }
+      }
       const hint = this.observe && (await this.observe(this.screen.previous));
       if (this.turn !== turn) return;
       if (hint) results.at(-1).response.output += "\n" + hint;

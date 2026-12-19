@@ -318,3 +318,49 @@ test("a blocked workflow step cannot be reported as completed", async () => {
   );
   assert.deepEqual(desk.keys, []);
 });
+
+test("clicking an empty editor before typing in the same batch still executes the type step", async () => {
+  const desk = desktop("win32", "never");
+  desk.driver.click = () => {};
+  await desk.observe("1");
+  await desk.act([click, type]);
+  assert.equal(desk.keys.map(([, k]) => k).join(""), "hello");
+});
+
+test("full code replacement batch click -> ctrl+a -> backspace -> type -> click Run runs end-to-end", async () => {
+  const desk = desktop("win32", "never");
+  const clicks = [];
+  desk.driver.move = (p) => {
+    desk.x = p.x;
+    desk.y = p.y;
+  };
+  desk.driver.click = (p) => {
+    clicks.push(p);
+    if (clicks.length > 1) desk.frame++;
+  };
+  const origPress = desk.driver.press;
+  desk.driver.press = (key) => origPress(key);
+  const origType = desk.driver.type;
+  desk.driver.type = (text) => {
+    origType(text);
+    desk.frame++;
+  };
+  await desk.observe("1");
+  await desk.act([
+    click,
+    { action: "press", text: "primary+a" },
+    { action: "press", text: "backspace" },
+    type,
+    { action: "click", x: 700, y: 200, effect: "none" },
+  ]);
+  assert.deepEqual(desk.keys, [
+    ["editor", "primary+a"],
+    ["editor", "backspace"],
+    ["editor", "h"],
+    ["editor", "e"],
+    ["editor", "l"],
+    ["editor", "l"],
+    ["editor", "o"],
+  ]);
+  assert.equal(clicks.length, 2);
+});

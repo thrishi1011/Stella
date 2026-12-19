@@ -472,6 +472,13 @@ function capture() {
     };
     video.srcObject = s;
     await video.play();
+    if (!video.videoWidth) {
+      await new Promise((resolve) => {
+        const done = () => resolve();
+        video.addEventListener("loadedmetadata", done, { once: true });
+        setTimeout(done, 500);
+      });
+    }
   })();
   return opening;
 }

@@ -84,14 +84,14 @@ function question(
   };
   if (action === "close_window") {
     title = "Close the " + step.text + " window?";
-    details = "Check for unsaved work. Jiwa will not force quit.";
+    details = "Check for unsaved work. Stella will not force quit.";
   } else if (action === "save_screenshot") {
     title = "Save a screenshot?";
     details =
       "Save the primary screen as a PNG in " +
       (step.text === "choose"
         ? "a folder you choose"
-        : step.text || "Pictures / Jiwa") +
+        : step.text || "Pictures / Stella") +
       ".";
   } else if (kind === "pay") {
     title = tr("Pay for this?");

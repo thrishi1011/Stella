@@ -41,13 +41,45 @@ function start(adapter) {
   try {
     sound = fs.readFileSync(soundPath, "utf8") !== "off";
   } catch {}
+  // Save wake preference ("live", "local", or "off") so "Hey Stella" works
+  // automatically on launch once a live voice model is ready.
+  const wakePath = path.join(app.getPath("userData"), "jiwa-wake.txt");
+  let wakePref = null;
+  try {
+    const saved = fs.readFileSync(wakePath, "utf8").trim();
+    if (["live", "local", "off"].includes(saved)) wakePref = saved;
+  } catch {}
+  const saveWake = (value) => {
+    wakePref = value;
+    try {
+      fs.writeFileSync(wakePath, value);
+    } catch {}
+  };
   let listener,
     wakeState = "off",
-    // "live" or "local" while the person wants Hey Jiwa. An AI voice session
+    // "live" or "local" while the person wants Hey Stella. An AI voice session
     // pauses the listener; it comes back when that session ends.
     wakeMode = null,
+    wakeRetries = 0,
     idle,
     pending = false;
+  const maybeAutoWake = () => {
+    if (
+      !windows ||
+      listener ||
+      wakeMode ||
+      openingPage ||
+      lab ||
+      dictation ||
+      pending ||
+      adapter.state().active ||
+      wakePref === "off"
+    )
+      return;
+    const canLive = !!adapter.state().direct;
+    if ((wakePref === "live" || wakePref == null) && canLive) enableWake(true);
+    else if (wakePref === "local") enableWake(false);
+  };
   const state = () => ({
     ...adapter.state(),
     theme: nativeTheme.themeSource,
@@ -92,13 +124,28 @@ function start(adapter) {
     wakeState = "starting";
     notify("wake", "Starting local speech recognition");
     const failed = () => {
-      if (listener === child) {
-        disableWake();
-        notify(
-          "error",
-          "Check microphone permission and Windows English (US) speech.",
-        );
+      if (listener !== child) return;
+      listener = null;
+      wakeState = "off";
+      if (wakePref !== "off" && wakeRetries < 3 && !w.isDestroyed()) {
+        wakeRetries++;
+        setTimeout(() => {
+          if (
+            wakeMode &&
+            !listener &&
+            !w.isDestroyed() &&
+            !adapter.state().active
+          )
+            enableWake(wakeMode === "live");
+        }, 1500);
+        return;
       }
+      wakeMode = null;
+      disableWake();
+      notify(
+        "error",
+        "Check microphone permission and Windows English (US) speech.",
+      );
     };
     child.on("error", failed);
     child.on("exit", failed);
@@ -107,10 +154,11 @@ function start(adapter) {
       .on("line", async (line) => {
         if (listener !== child) return;
         const standby = () => {
+          wakeRetries = 0;
           wakeState = cloud ? "armed" : "standby";
           notify(
             "wake",
-            cloud ? "Say Hey Jiwa to start AI voice" : "Say Hey Jiwa to wake",
+            cloud ? "Say Hey Stella to start AI voice" : "Say Hey Stella to wake",
           );
         };
         if (line === "READY") {
@@ -173,8 +221,10 @@ function start(adapter) {
             await web(cmd);
             return;
           }
-          if (w.isFocused()) w.minimize();
-          await new Promise((r) => setTimeout(r, 400));
+          if (w.isFocused()) {
+            w.minimize();
+            await new Promise((r) => setTimeout(r, 150));
+          }
           if (
             token !== generation ||
             w.isDestroyed() ||
@@ -208,7 +258,7 @@ function start(adapter) {
     show: false,
     backgroundColor: "#090c16",
     autoHideMenuBar: true,
-    title: "Jiwa",
+    title: "Stella",
     icon: path.join(__dirname, "../assets/jiwa.png"),
     webPreferences: {
       preload: path.join(__dirname, "jiwa-preload.js"),
@@ -279,20 +329,23 @@ function start(adapter) {
   w.on("restore", () => pulse.isDestroyed() || pulse.hide());
   const notify = (kind, text = "") => {
     if (kind === "voice" || kind === "stop") disableWake();
+    if (kind === "prefs" && !w.isDestroyed()) maybeAutoWake();
     if (kind === "voice") chime("on");
-    if (kind === "ended") {
-      chime("off");
-      // Hands-free: listen for Hey Jiwa again once the AI voice session ends.
+    if (kind === "ended" || kind === "stop") {
+      if (kind === "ended") chime("off");
+      // Hands-free: listen for Hey Stella again once the AI voice session ends
+      // or recovers from an interrupted start (unless turned off by halt()).
       if (wakeMode && !listener && !w.isDestroyed())
         setTimeout(() => {
           if (
             wakeMode &&
             !listener &&
             !w.isDestroyed() &&
-            !adapter.state().voice
+            !adapter.state().voice &&
+            !adapter.state().active
           )
             enableWake(wakeMode === "live");
-        }, 900);
+        }, 700);
     }
     if (!w.isDestroyed())
       w.webContents.send("jiwa:event", { kind, text, ...state() });
@@ -565,13 +618,16 @@ function start(adapter) {
       (op === "send" &&
         typeof data === "string" &&
         /^(stop|ruko|रुको)$/i.test(data.trim()))
-    )
+    ) {
+      if (op === "stop" && (listener || wakeMode)) saveWake("off");
       return halt();
+    }
     if (op === "quit") return app.quit();
     if (openingPage || lab || dictation || pending || adapter.state().active)
       return "Stop the current task first.";
     if (op === "wake") {
       if (listener) {
+        saveWake("off");
         halt();
         return;
       }
@@ -582,6 +638,7 @@ function start(adapter) {
         speaker.kill();
         speaker = null;
       }
+      saveWake(cloud ? "live" : "local");
       enableWake(cloud);
       return;
     }
@@ -647,6 +704,7 @@ function start(adapter) {
     notify("ready", "Windows controller ready");
   });
   w.loadFile(path.join(__dirname, "jiwa.html"));
+  maybeAutoWake();
   const occupied = () =>
     !!(openingPage || lab || dictation || pending || speaker);
   return {

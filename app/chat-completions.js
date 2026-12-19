@@ -2,7 +2,12 @@ const { conversation } = require("./conversation");
 const { Speech, noTranscript } = require("./speech");
 const { readMessage, IncompleteResponseError } = require("./chat-stream");
 const { instructions } = require("./realtime");
-const { tool, validate, LocalCommands } = require("./commands");
+const {
+  tool,
+  validate,
+  recoverableToolError,
+  LocalCommands,
+} = require("./commands");
 
 // This check only adds a hint to the displayed answer. Some gateways leave
 // a closing tool tag and an extra brace after the JSON. Never dispatch it.
@@ -134,7 +139,8 @@ class ChatCompletions {
           }
         : { type: "text", text };
       const seen = new Set();
-      for (let i = 0; i < 20; i++) {
+      let replanCount = 0;
+      for (let i = 0; i < 80; i++) {
         this.arm();
         if (!dialogue) {
           this.status("Looking…");
@@ -222,7 +228,23 @@ class ChatCompletions {
         } catch {
           throw Error("Invalid tool arguments from " + label + ".");
         }
-        const result = await this.act(validate(parsed?.steps));
+        let validated;
+        try {
+          validated = validate(parsed?.steps);
+        } catch (error) {
+          const hint =
+            replanCount < 3 && recoverableToolError(parsed?.steps, error);
+          if (!hint) throw error;
+          replanCount++;
+          messages.at(-1).content.splice(1);
+          messages.push(message, {
+            role: "tool",
+            tool_call_id: call.id,
+            content: hint,
+          });
+          continue;
+        }
+        const result = await this.act(validated);
         if (turn.signal.aborted) return;
         messages.at(-1).content.splice(1);
         messages.push(message, {
@@ -231,7 +253,7 @@ class ChatCompletions {
           content: result || "Executed",
         });
       }
-      throw Error("Paused after 20 steps.");
+      throw Error("Paused after 80 steps.");
     } catch (e) {
       if (turn.signal.aborted) return;
       this.fail(

@@ -1,6 +1,6 @@
 {
   "name": "jiwa",
-  "productName": "Jiwa",
+  "productName": "Stella",
   "version": "0.6.0",
   "private": true,
   "description": "Voice assistant for Windows and macOS in Hindi, English and Hinglish",
@@ -60,7 +60,7 @@
         "\\.(pak|bin|dat|car|asar|icns)$"
       ],
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Jiwa listens while voice control is active."
+        "NSMicrophoneUsageDescription": "Stella listens while voice control is active."
       },
       "files": [
         "app/**",
@@ -124,8 +124,8 @@
       "perMachine": false,
       "packElevateHelper": false,
       "artifactName": "Jiwa-${version}-win-${arch}-Setup.exe",
-      "shortcutName": "Jiwa",
-      "uninstallDisplayName": "Jiwa"
+      "shortcutName": "Stella",
+      "uninstallDisplayName": "Stella"
     },
     "productName": "Jiwa"
   },

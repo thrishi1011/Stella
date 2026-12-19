@@ -219,7 +219,7 @@ class Subscription {
   }
   async start() {
     if (!(await this.server.account()))
-      throw Error("Sign in with ChatGPT in Jiwa Settings.");
+      throw Error("Sign in with ChatGPT in Stella Settings.");
     const { data } = await this.server.request("model/list");
     const models = require("./providers").codexModels(data);
     if (this.closed) return;
@@ -375,7 +375,7 @@ class Subscription {
       if (active.pending || id == null || active.seen?.has(id))
         throw Error("Paused · Duplicate or overlapping tool request.");
       (active.seen ??= new Set()).add(id);
-      if (p.tool !== "desktop" || ++active.rounds > 20)
+      if (p.tool !== "desktop" || ++active.rounds > 80)
         throw Error("Paused. Ask to continue.");
       const steps = p.arguments?.steps;
       // Codex can exceed the schema limit by appending a wait. Let it

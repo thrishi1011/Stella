@@ -8,6 +8,7 @@ const apps = {
   vscode: ["code.exe", "Visual Studio Code"],
   word: ["winword.exe", "Microsoft Word"],
   excel: ["excel.exe", "Microsoft Excel"],
+  powerpoint: ["powerpnt.exe", "Microsoft PowerPoint"],
   slack: ["slack.exe", "Slack"],
   spotify: ["spotify.exe", "Spotify"],
 };
@@ -68,10 +69,12 @@ function choose(list, active) {
 function windowsBackend() {
   const user = require("koffi").load("user32.dll");
   const active = user.func("void *GetForegroundWindow()");
+  const foreground = user.func("int SetForegroundWindow(void *)");
   const top = user.func("void *GetTopWindow(void *)");
   const next = user.func("void *GetWindow(void *, uint32_t)");
   const visible = user.func("int IsWindowVisible(void *)");
   const name = user.func("int GetClassNameW(void *, void *, int)");
+  const title = user.func("int GetWindowTextW(void *, void *, int)");
   const show = user.func("int ShowWindowAsync(void *, int)");
   const post = user.func(
     "int PostMessageW(void *, uint32_t, uintptr_t, intptr_t)",
@@ -105,7 +108,60 @@ function windowsBackend() {
     }
     return choose(found, active());
   }
-  return (app, op, area) => {
+  function focus(query) {
+    const key = String(query || "")
+      .trim()
+      .toLowerCase();
+    if (!key) return false;
+    if (Object.hasOwn(apps, key)) {
+      const found = [],
+        seen = new Set();
+      for (
+        let h = top(null);
+        h && !seen.has(h) && seen.size < 4096;
+        h = next(h, 2)
+      ) {
+        seen.add(h);
+        if (matches(h, key)) found.push(h);
+      }
+      if (!found.length) return false;
+      const h = choose(found, active());
+      if (iconic(h)) show(h, 9);
+      foreground(h);
+      return true;
+    }
+    const tokens = key.split(/\s+/).filter(Boolean);
+    const seen = new Set();
+    const candidates = [];
+    for (
+      let h = top(null);
+      h && !seen.has(h) && seen.size < 4096;
+      h = next(h, 2)
+    ) {
+      seen.add(h);
+      if (!visible(h) || next(h, 4)) continue;
+      const proc = identify(h)?.name?.toLowerCase() || "";
+      const tbuf = Buffer.alloc(512);
+      const tlen = title(h, tbuf, 256);
+      const wtitle = tlen
+        ? tbuf.toString("utf16le", 0, tlen * 2).toLowerCase()
+        : "";
+      if (!wtitle && !proc) continue;
+      if (
+        proc === key ||
+        (proc.length >= 3 && key.includes(proc)) ||
+        (tokens.length &&
+          tokens.every((tok) => wtitle.includes(tok) || proc.includes(tok)))
+      )
+        candidates.push(h);
+    }
+    if (!candidates.length) return false;
+    const h = choose(candidates, active());
+    if (iconic(h)) show(h, 9);
+    foreground(h);
+    return true;
+  }
+  const run = (app, op, area) => {
     const h = select(app);
     return async (check) => {
       await check();
@@ -124,16 +180,18 @@ function windowsBackend() {
         op
       ];
       if (cmd) {
-        if (!show(h, cmd)) throw Error("Windows blocked the window change.");
-        await wait(280);
-        if (
-          !matches(h, app) ||
-          !(cmd === 6
+        const done = () =>
+          cmd === 6
             ? iconic(h)
             : cmd === 3
               ? zoomed(h)
-              : !iconic(h) && !zoomed(h))
-        )
+              : !iconic(h) && !zoomed(h);
+        if (!done()) {
+          if (!show(h, cmd)) throw Error("Windows blocked the window change.");
+          for (let i = 0; i < 8 && !done(); i++) await wait(80);
+        }
+        if (cmd !== 6) foreground(h);
+        if (!matches(h, app) || !done())
           throw Error("The app did not accept the requested window state.");
         return (
           "Window " + { 6: "minimized", 3: "maximized", 9: "restored" }[cmd]
@@ -175,13 +233,14 @@ function windowsBackend() {
       return op === "snap_left" ? "Window on the left" : "Window on the right";
     };
   };
+  return { run, focus };
 }
 let windows;
 function planWindow(app, op, area, platform = process.platform) {
   if (!Object.hasOwn(apps, app) || !operations.includes(op))
     throw Error("Unsupported window command");
   if (platform === "win32")
-    return (windows ??= windowsBackend())(app, op, area);
+    return (windows ??= windowsBackend()).run(app, op, area);
   if (platform !== "darwin")
     throw Error("Window commands require Windows or macOS.");
   return async (check) => {
@@ -217,11 +276,20 @@ function planWindow(app, op, area, platform = process.platform) {
     return "Window change requested";
   };
 }
+function focusWindow(app, platform = process.platform) {
+  if (platform !== "win32") return false;
+  try {
+    return (windows ??= windowsBackend()).focus(app);
+  } catch {
+    return false;
+  }
+}
 module.exports = {
   apps,
   operations,
   placement,
   choose,
   planWindow,
+  focusWindow,
   windowCommand,
 };

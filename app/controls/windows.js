@@ -58,7 +58,7 @@ public sealed class ActiveWindow {
   readonly CacheRequest cache = new CacheRequest();
   readonly TreeWalker walker = TreeWalker.ControlViewWalker;
   readonly Stopwatch timer = Stopwatch.StartNew();
-  int remaining = 512;
+  int remaining = 2400;
   AutomationElement target;
 
   static string Identity(AutomationElement element, string prefix) {
@@ -201,7 +201,7 @@ public sealed class ActiveWindow {
   }
 
   bool Done() {
-    return remaining <= 0 || timer.ElapsedMilliseconds >= 600 || controls.Count >= 96;
+    return remaining <= 0 || timer.ElapsedMilliseconds >= 750 || controls.Count >= 96;
   }
 
   public void Walk() { Visit(root, 0); }
@@ -221,7 +221,7 @@ public sealed class ActiveWindow {
     }
   }
 
-  public void Probe(int x, int y) {
+  public void Probe(int x, int y, bool invokeRequired = true) {
     var hit = Hit(x, y);
     if (hit == null) return;
     if (Role(hit.Current.ControlType) == null) {
@@ -236,7 +236,7 @@ public sealed class ActiveWindow {
       if (ancestor != null && Automation.Compare(ancestor, root)) {
         var row = Read(node);
         object pattern;
-        if (row != null && (row.role != "button" ||
+        if (row != null && (row.role != "button" || !invokeRequired ||
             node.TryGetCurrentPattern(InvokePattern.Pattern, out pattern))) {
           target = node;
           controls.Add(row);
@@ -264,7 +264,7 @@ $request = ConvertFrom-Json -InputObject $line
 $view = [ActiveWindow]::new($request.self)
 if ($request.window) {
   if ($request.window -cne $view.window) { exit 1 }
-  $view.Probe($request.x, $request.y)
+  $view.Probe($request.x, $request.y, [bool]$request.press)
 } else {
   $view.Walk()
 }
@@ -465,4 +465,267 @@ function createAdapter(start = process.platform === "win32" && spawn) {
   };
 }
 
-module.exports = { createAdapter, ...createAdapter() };
+function createPersistentAdapter(start = process.platform === "win32" && spawn) {
+  const headerEnd = script.indexOf("\n$line = [Console]::ReadLine()");
+  const loopScript =
+    script.slice(0, headerEnd) +
+    String.raw`
+$writer.WriteLine('READY')
+while ($null -ne ($line = [Console]::ReadLine())) {
+  if ($line -eq '') { continue }
+  try {
+    $request = ConvertFrom-Json -InputObject $line
+    $view = [ActiveWindow]::new($request.self)
+    if ($request.window) {
+      if ($request.window -cne $view.window) {
+        $writer.WriteLine('null')
+        continue
+      }
+      $view.Probe($request.x, $request.y, [bool]$request.press)
+    } else {
+      $view.Walk()
+    }
+    if (!$view.Active()) {
+      $writer.WriteLine('null')
+      continue
+    }
+    $writer.WriteLine((ConvertTo-Json -InputObject $view -Depth 4 -Compress))
+    if ($request.press) {
+      $cmd = [Console]::ReadLine()
+      if ($cmd -ceq 'invoke') {
+        $writer.WriteLine($view.Press().ToString().ToLowerInvariant())
+      } else {
+        $writer.WriteLine('false')
+      }
+    }
+  } catch {
+    $writer.WriteLine('null')
+  }
+}
+`;
+
+  let child = null;
+  let ready = false;
+  let readyWaiters = [];
+  let inFlight = null;
+  let buffer = "";
+
+  function resetWorker() {
+    const old = child;
+    child = null;
+    ready = false;
+    buffer = "";
+    const waiters = readyWaiters.splice(0);
+    for (const w of waiters) w(false);
+    if (inFlight) {
+      const active = inFlight;
+      inFlight = null;
+      active.cancel();
+    }
+    if (old && old.exitCode === null) {
+      try {
+        old.kill();
+      } catch {}
+    }
+  }
+
+  function ensureWorker() {
+    if (child && child.exitCode === null) return true;
+    if (!start) return false;
+    ready = false;
+    buffer = "";
+    try {
+      const proc = (child = openHelper((file, _args, options) =>
+        start(
+          file,
+          [
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Mta",
+            "-Command",
+            loopScript,
+          ],
+          options,
+        ),
+      ));
+      proc.once("error", () => {
+        if (child === proc) resetWorker();
+      });
+      proc.stdin.once("error", () => {
+        if (child === proc) resetWorker();
+      });
+      proc.stdout.once("error", () => {
+        if (child === proc) resetWorker();
+      });
+      proc.once("close", () => {
+        if (child === proc) resetWorker();
+      });
+      proc.stdout.setEncoding("utf8").on("data", (chunk) => {
+        if (child !== proc) return;
+        buffer += chunk;
+        if (buffer.length > 96 * 1024) return resetWorker();
+        for (;;) {
+          const idx = buffer.indexOf("\n");
+          if (idx === -1) break;
+          const line = buffer.slice(0, idx).trim();
+          buffer = buffer.slice(idx + 1);
+          if (!line) continue;
+          if (!ready && line === "READY") {
+            ready = true;
+            for (const w of readyWaiters.splice(0)) w(true);
+            continue;
+          }
+          if (inFlight) inFlight.onLine(line);
+          else return resetWorker();
+        }
+      });
+      return true;
+    } catch {
+      resetWorker();
+      return false;
+    }
+  }
+
+  function waitReady(timeoutMs, signal) {
+    if (ready) return Promise.resolve(true);
+    if (!ensureWorker()) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (ok) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        readyWaiters = readyWaiters.filter((w) => w !== finish);
+        resolve(ok);
+      };
+      const onAbort = () => finish(false);
+      const timer = setTimeout(() => finish(false), timeoutMs);
+      signal?.addEventListener("abort", onAbort, { once: true });
+      readyWaiters.push(finish);
+    });
+  }
+
+  async function run(method, options) {
+    const { window, control, signal, check, point } = options ?? {};
+    const reading = method === "snapshot",
+      press = method === "press";
+    const failure = reading ? null : false;
+    if (!start || signal?.aborted) return failure;
+    const request = { self: process.pid };
+    let expected;
+    if (!reading) {
+      expected = item(control);
+      if (!token(window) || !expected || (press && expected.role !== "button"))
+        return false;
+      request.window = window;
+      request.x = Math.floor(expected.x + expected.width / 2);
+      request.y = Math.floor(expected.y + expected.height / 2);
+      if (method === "matches" && point) {
+        if (!Number.isInteger(point.x) || !Number.isInteger(point.y))
+          return false;
+        request.x = point.x;
+        request.y = point.y;
+      }
+      request.press = press;
+    }
+
+    if (inFlight) resetWorker();
+    const cold = !ready;
+    const timeout = press ? 1850 : reading ? (cold ? 4200 : 2000) : cold ? 3500 : 1500;
+    const deadline = performance.now() + timeout;
+
+    if (!(await waitReady(Math.max(500, deadline - performance.now()), signal))) {
+      resetWorker();
+      return failure;
+    }
+    if (signal?.aborted || !child || child.exitCode != null) return failure;
+
+    return new Promise((resolve) => {
+      let done = false;
+      let stage = "reply";
+      const finish = (value) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", abort);
+        if (inFlight === entry) inFlight = null;
+        resolve(value);
+      };
+      const abort = () => {
+        if (done) return;
+        resetWorker();
+        finish(failure);
+      };
+      const timer = setTimeout(
+        abort,
+        Math.max(100, deadline - performance.now()),
+      );
+      signal?.addEventListener("abort", abort, { once: true });
+
+      const entry = {
+        cancel: () => finish(failure),
+        async onLine(line) {
+          if (done) return;
+          try {
+            const parsed = JSON.parse(line);
+            if (stage === "confirm") {
+              finish(parsed === true);
+              return;
+            }
+            if (!parsed) {
+              finish(failure);
+              return;
+            }
+            if (reading) {
+              finish(snapshotData(parsed));
+              return;
+            }
+            if (!sameTarget(parsed, window, expected)) {
+              if (press) child.stdin.write("skip\n");
+              finish(false);
+              return;
+            }
+            if (!press) {
+              finish(true);
+              return;
+            }
+            stage = "awaitingCheck";
+            if (check && (await check()) === false) {
+              if (!done && child?.exitCode === null) child.stdin.write("skip\n");
+              finish(false);
+              return;
+            }
+            if (done || signal?.aborted || performance.now() >= deadline) {
+              abort();
+              return;
+            }
+            stage = "confirm";
+            child.stdin.write("invoke\n");
+          } catch {
+            abort();
+          }
+        },
+      };
+      inFlight = entry;
+      try {
+        child.stdin.write(JSON.stringify(request) + "\n");
+      } catch {
+        abort();
+      }
+    });
+  }
+
+  return {
+    snapshot: (options) => run("snapshot", options),
+    matches: (options) => run("matches", options),
+    press: (options) => run("press", options),
+  };
+}
+
+module.exports = {
+  createAdapter,
+  createPersistentAdapter,
+  ...(process.platform === "win32" ? createPersistentAdapter() : createAdapter()),
+};

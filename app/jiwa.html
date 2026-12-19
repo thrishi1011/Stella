@@ -6,7 +6,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; object-src 'none'"
     />
-    <title>Jiwa</title>
+    <title>Stella</title>
     <link rel="stylesheet" href="jiwa.css" />
   </head>
   <body>
@@ -19,7 +19,7 @@
             d="M1 27 13 4Q16 -1 19 4L31 27 17 21 10 25 16 11 7 27Z"
           />
           <circle fill="currentColor" cx="16" cy="27" r="2" /></svg
-        >Jiwa</strong
+        >Stella</strong
       >
       <nav>
         <button data-tab="home" class="selected">
@@ -84,7 +84,7 @@
           <form>
             <input
               id="prompt"
-              placeholder="Ask Jiwa…"
+              placeholder="Ask Stella…"
               aria-label="Command"
               maxlength="1500"
               autocomplete="off"
@@ -107,7 +107,7 @@
             </button>
           </div>
           <button class="wake" data-start data-windows>
-            Enable “Hey Jiwa”
+            Enable “Hey Stella”
           </button>
         </div>
         <footer>
@@ -117,13 +117,13 @@
       </section>
       <section id="voice" hidden>
         <h1>Voice</h1>
-        <p>Wake Jiwa once, then give follow-up commands.</p>
+        <p>Wake Stella once, then give follow-up commands.</p>
         <article data-windows>
-          <h3>Hey Jiwa</h3>
+          <h3>Hey Stella</h3>
           <p>
-            Windows listens locally in English (US). Say “Hey Jiwa” or “Hi
-            Jiwa”. A soft chime means Jiwa heard you. With AI voice, just talk
-            after the chime; Jiwa listens for Hey Jiwa again when the session
+            Windows listens locally in English (US). Say “Hey Stella” or “Hi
+            Stella”. A soft chime means Stella heard you. With AI voice, just talk
+            after the chime; Stella listens for Hey Stella again when the session
             ends.
           </p>
           <select id="mode" aria-label="Wake action">
@@ -131,7 +131,7 @@
             <option value="live">Start AI voice after wake</option>
           </select>
           <p id="modeInfo"></p>
-          <button class="primary" data-start>Enable “Hey Jiwa”</button>
+          <button class="primary" data-start>Enable “Hey Stella”</button>
         </article>
         <article data-windows>
           <h3>Local phrases</h3>
@@ -151,7 +151,7 @@
             replies</label
           >
           <label
-            ><input type="checkbox" id="sound" /> Play a soft chime when Jiwa
+            ><input type="checkbox" id="sound" /> Play a soft chime when Stella
             starts or stops listening and finishes a quick action</label
           >
         </article>
@@ -177,7 +177,7 @@
             approval</label
           >
           <p id="routineInfo">
-            Jiwa does everything you ask without approval popups and fixes its
+            Stella does everything you ask without approval popups and fixes its
             own mistakes. Press Esc to stop.
           </p>
           <div class="fileRow">
@@ -187,7 +187,7 @@
           </div>
           <small id="taskFile" role="status"></small>
         </article>
-        <p>Choose how Jiwa understands your screen.</p>
+        <p>Choose how Stella understands your screen.</p>
         <article>
           <small>Current connection</small>
           <h3 id="provider">Local commands</h3>
@@ -207,7 +207,7 @@
           <h3>Custom API</h3>
           <p>
             Use an OpenAI-compatible vision server with /models and
-            /chat/completions. Jiwa tests a sample picture first.
+            /chat/completions. Stella tests a sample picture first.
           </p>
           <button data-op="server">Connect server</button>
           <button id="copy">Copy Ollama URL</button>
@@ -242,9 +242,9 @@
       </section>
     </main>
     <dialog>
-      <h2>Enable Hey Jiwa?</h2>
+      <h2>Enable Hey Stella?</h2>
       <p id="consent"></p>
-      <p>Stop switches listening off. Closing Jiwa ends the session.</p>
+      <p>Stop switches listening off. Closing Stella ends the session.</p>
       <button id="cancel">Cancel</button>
       <button class="primary" id="allow">Enable microphone</button>
     </dialog>

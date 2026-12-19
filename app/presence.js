@@ -15,7 +15,16 @@ const width = 250;
 
 // The entries that make sense right now, in the order people look for them:
 // what needs fixing, Stop, then everything else.
-function entries({ tr, busy, listening, fix, keys, updates, settings }) {
+function entries({
+  tr,
+  busy,
+  listening,
+  fix,
+  keys,
+  updates,
+  settings,
+  dashboard,
+}) {
   const list = [];
   if (fix) list.push({ ...fix, fix: true });
   if (busy) list.push({ id: "stop", label: tr("Stop") });
@@ -31,6 +40,7 @@ function entries({ tr, busy, listening, fix, keys, updates, settings }) {
         : { id: "listen", label: tr("Start listening") },
     );
   list.push({ line: true });
+  if (dashboard) list.push({ id: "dashboard", label: tr("Open dashboard") });
   if (settings)
     list.push({
       id: "settings",
@@ -47,7 +57,7 @@ function entries({ tr, busy, listening, fix, keys, updates, settings }) {
 class Presence {
   constructor({ state, choose, open, tr }) {
     Object.assign(this, { state, choose, open, tr });
-    this.tip = "Jiwa";
+    this.tip = "Stella";
     ipcMain.on("menu:size", (event, height) => {
       if (event.sender !== this.menu?.webContents) return;
       if (Number.isFinite(height)) this.place(Math.ceil(height));
@@ -117,7 +127,7 @@ class Presence {
       transparent: true,
       resizable: true,
       show: false,
-      title: "Jiwa",
+      title: "Stella",
       icon: path.join(__dirname, "../assets/jiwa.png"),
       webPreferences: { sandbox: true, contextIsolation: true },
     }));

@@ -41,6 +41,9 @@ const {
 } = require("./languages");
 const { LocalCommands, folders, programs, validate } = require("./commands");
 const { windowsApps, openWindowsApp } = require("./windows-apps");
+const { openWebsite, openAnyApp } = require("./launcher");
+const { loadDotEnv } = require("./env");
+const { Brain } = require("./brain");
 const Live = require("./realtime");
 const { Gemini } = require("./gemini");
 const LocalVision = require("./local-vision");
@@ -95,7 +98,7 @@ const {
 const { humanPath, settleBeforeClick, wheelPath } = require("./motion");
 const { Answer } = require("./controls/answer");
 const { frontApp } = require("./controls/front");
-const { operations, planWindow } = require("./window-control");
+const { operations, planWindow, focusWindow } = require("./window-control");
 const { TaskFiles, windowsChooser, gmailURL } = require("./task-files");
 const taskFiles = new TaskFiles((name) => app.getPath(name));
 const { Numbers, numberCommand } = require("./controls/numbers");
@@ -123,7 +126,7 @@ const {
 const { language, translate } = require("./i18n");
 let locale = "en";
 const tr = (text, values) =>
-  translate(locale, text, values).replaceAll("Opensky", "Jiwa");
+  translate(locale, text, values).replaceAll("Opensky", "Stella");
 const jiwa = require("./jiwa");
 let hub;
 let visibility;
@@ -193,6 +196,8 @@ const relaunch =
   driver.gnome &&
   !process.argv.includes("--stop") &&
   !process.argv.some((arg) => arg.startsWith("--ozone-platform="));
+if (!relaunch && typeof __dirname === "string")
+  loadDotEnv(path.resolve(__dirname, "..", ".env"), process.env);
 const providerEnv = relaunch ? {} : takeProviderEnvironment(process.env);
 const mac = process.platform === "darwin";
 let bar,
@@ -512,8 +517,8 @@ updates.downloaded = () => metrics.send("update_downloaded");
 updates.announce = (version) => {
   if (!Notification.isSupported()) return;
   const notice = new Notification({
-    title: "Jiwa " + version + " is available",
-    body: "Open Jiwa to review the update.",
+    title: "Stella " + version + " is available",
+    body: "Open Stella to review the update.",
   });
   notice.on("click", () => hub?.show());
   notice.show();
@@ -934,6 +939,7 @@ function presenceState() {
     listening: waylandOnly || config.voice === false ? undefined : voice,
     updates: !waylandOnly,
     settings: !waylandOnly,
+    dashboard: !!hub,
     text: tr("Ready"),
   };
   if (waylandOnly) return state;
@@ -965,6 +971,7 @@ function choose(id) {
   if (id === "access") return setup.open("access");
   if (id === "mic") return openMicrophone();
   if (id === "show") return open();
+  if (id === "dashboard") return hub?.show();
   show();
   if (id === "listen") ui("listen");
   if (id === "settings") ui("open", "main");
@@ -1034,6 +1041,10 @@ async function release() {
   }
   bar.blur();
   if (previous) driver.focus?.(previous);
+  if (process.platform === "win32" && bar.isFocused() && bar.isVisible()) {
+    bar.hide();
+    bar.showInactive();
+  }
 }
 function watchEscape() {
   if (!globalShortcut.isRegistered("Escape"))
@@ -1088,7 +1099,7 @@ function stop(message = "") {
   // The dashboard plays the closing chime and listens for Hey Jiwa again.
   if (listened) hub?.notify("ended", "Voice session ended");
   visibility?.restore();
-  presence?.setToolTip("Jiwa");
+  presence?.setToolTip("Stella");
   globalShortcut.unregister("Escape");
   ui("reset");
   if (message) problem(message);
@@ -1106,7 +1117,7 @@ function finish(message, kind = "done") {
   }
   guard.reset(numbers.active);
   visibility?.restore();
-  presence?.setToolTip(voice ? listeningTip() : "Jiwa");
+  presence?.setToolTip(voice ? listeningTip() : "Stella");
   disarm();
   busy = false;
   end(kind, message);
@@ -1149,7 +1160,15 @@ function arm() {
       }
       if (id !== monitor) return;
       if (bar.isDestroyed()) return disarm();
-      if (moved(current) || driver.typing() || bar.isFocused()) {
+      const isMoved = moved(current);
+      const isTyping = driver.typing();
+      const isBarFocused = bar.isFocused();
+      if (isMoved || isTyping || isBarFocused) {
+        console.warn("[stella] takeover (idle watch):", {
+          moved: isMoved,
+          typing: isTyping,
+          barFocused: isBarFocused,
+        });
         live?.interrupt();
         finish(tr("Paused. You took over."), "paused");
       }
@@ -1251,6 +1270,7 @@ function mark(s) {
   if (s.action !== "numbers") clearMarks = setTimeout(clearOverlay, 7000);
 }
 async function openProgram(name) {
+  if (process.platform === "win32" && focusWindow(name)) return;
   if (process.platform === "win32" && name === "chrome") {
     await new Promise((ok, fail) => {
       const child = require("node:child_process").spawn(jiwa.chrome(), [], {
@@ -1271,8 +1291,18 @@ async function openProgram(name) {
     return;
   }
   if (linux) return driver.launch(name);
-  if (process.platform === "win32" && windowsApps.includes(name))
-    return openWindowsApp(name);
+  if (process.platform === "win32" && windowsApps.includes(name)) {
+    try {
+      return await openWindowsApp(name);
+    } catch (error) {
+      if (!/was not found/i.test(error?.message || "")) throw error;
+      return await openAnyApp(name, {
+        focusWindow,
+        knownApps: [],
+        openPath: (file) => shell.openPath(file),
+      });
+    }
+  }
   const target = programs[name][mac ? 0 : 1];
   if (mac) await promisify(execFile)("/usr/bin/open", ["-a", target]);
   else if (target.endsWith(".exe"))
@@ -1297,10 +1327,11 @@ function doing({ action, text }) {
   if (action === "select_file") return "Selecting file";
   if (action === "save_screenshot") return "Saving screenshot";
   if (action === "attach_file") return "Checking attachment";
-  if (action === "open")
+  if (action === "open" || action === "open_app")
     return tr("Opening {name}", {
       name: text.replace(/^\w/, (c) => c.toUpperCase()),
     });
+  if (action === "open_url") return "Opening website";
   return tr(
     {
       move: "Moving the mouse",
@@ -1322,6 +1353,7 @@ const steps = {
   "Looking…": "Looking at your screen",
   "Thinking…": "Thinking",
   "Thinking locally…": "Thinking",
+  "Thinking deeply…": "Planning with Gemini Brain",
   "Checking…": "Checking the result",
   "Connecting to ChatGPT…": "Connecting to ChatGPT",
 };
@@ -1349,6 +1381,31 @@ async function runBatch(steps, localOnly, resolveStep) {
     if (executing === token) executing = undefined;
   }
 }
+const prepEditKey =
+  /^(?:(?:primary|ctrl|meta)\+a|backspace|delete|home|end|escape|enter|tab)$/i;
+function allowUnverifiedBeforeType(steps, index, action, driver) {
+  if (process.platform === "win32" && !driver.active?.()) return false;
+  if (
+    action !== "click" &&
+    !(
+      action === "press" &&
+      prepEditKey.test(String(steps[index]?.text || ""))
+    )
+  )
+    return false;
+  for (let next = index + 1; next < steps.length; next++) {
+    const candidate = steps[next];
+    if (candidate.action === "type") return true;
+    if (
+      candidate.action === "wait" ||
+      (candidate.action === "press" &&
+        prepEditKey.test(String(candidate.text || "")))
+    )
+      continue;
+    return false;
+  }
+  return false;
+}
 async function keyboardTarget(signal) {
   signal.throwIfAborted();
   let target;
@@ -1368,17 +1425,26 @@ async function execute(steps, localOnly, resolveStep) {
   const mode = pointerMode(config.pointerMode);
   let last = await cursor(),
     result = "";
+  const pauseFor = (ms) => {
+    if (!localOnly && token === epoch) live?.typingPause?.(ms);
+    return delay(ms);
+  };
   const check = async (reviewed = false) => {
     if (token !== epoch) throw Error("Cancelled");
     const current = await cursor();
     if (reviewed) last = current;
     if (token !== epoch) throw Error("Cancelled");
-    if (
-      movedDuringAction(mode, last, current) ||
-      bar.isFocused() ||
-      driver.typing()
-    )
+    const isMoved = movedDuringAction(mode, last, current);
+    const isBarFocused = bar.isFocused();
+    const isTyping = driver.typing();
+    if (isMoved || isBarFocused || isTyping) {
+      console.warn("[stella] takeover (action check):", {
+        moved: isMoved,
+        typing: isTyping,
+        barFocused: isBarFocused,
+      });
       throw Error("Paused · You took control");
+    }
     return current;
   };
   // After one out-of-date look, the retried step is shown to the person.
@@ -1423,7 +1489,11 @@ async function execute(steps, localOnly, resolveStep) {
       }
       const pointerInput = a.includes("click") || a === "scroll";
       let observed;
-      if (!["label", "line", "box", "open", "record"].includes(a))
+      if (
+        !["label", "line", "box", "open", "open_app", "open_url", "record"].includes(
+          a,
+        )
+      )
         observed = await check();
       status(doing(s));
       const windowAction = operations.includes(a)
@@ -1499,10 +1569,25 @@ async function execute(steps, localOnly, resolveStep) {
         const feedback = await guard.after(s, index < steps.length - 1);
         if (feedback) result = [result, feedback].filter(Boolean).join(" ");
       };
+      const finishStepVerify = async (a, stepIndex) => {
+        await verify();
+        changedStreak = 0;
+        askNext = false;
+        if (
+          guard.unverified &&
+          allowUnverifiedBeforeType(steps, stepIndex, a, driver)
+        ) {
+          guard.unverified = false;
+          guard.unverifiedClick = false;
+          guard.retry = null;
+          result = "";
+        }
+        return guard.unverified;
+      };
       if (windowAction) {
         result = await windowAction(check);
-        if (index < steps.length - 1) await verify();
-        if (guard.unverified) break;
+        if (index < steps.length - 1 && (await finishStepVerify(a, index)))
+          break;
         continue;
       }
       if (a === "save_screenshot") {
@@ -1514,7 +1599,7 @@ async function execute(steps, localOnly, resolveStep) {
         let directory;
         if (s.text === "choose") {
           const picked = await dialog.showOpenDialog({
-            title: "Where should Jiwa save the screenshot?",
+            title: "Where should Stella save the screenshot?",
             properties: ["openDirectory", "createDirectory"],
           });
           if (picked.canceled || !picked.filePaths[0])
@@ -1525,7 +1610,7 @@ async function execute(steps, localOnly, resolveStep) {
         const file = await taskFiles.save(image, s.text, signal, directory);
         result =
           "Screenshot saved in " +
-          (directory ? "chosen folder" : s.text || "Pictures/Jiwa") +
+          (directory ? "chosen folder" : s.text || "Pictures/Stella") +
           ": " +
           file;
         hub?.notify("step", result);
@@ -1540,7 +1625,7 @@ async function execute(steps, localOnly, resolveStep) {
           s.text,
           async () => {
             const picked = await dialog.showOpenDialog({
-              title: "Choose a file for Jiwa",
+              title: "Choose a file for Stella",
               properties: ["openFile"],
             });
             return picked.canceled ? null : picked.filePaths[0];
@@ -1572,7 +1657,7 @@ async function execute(steps, localOnly, resolveStep) {
         if (reviewMode() !== "never") {
           const { response } = await dialog.showMessageBox({
             type: "question",
-            title: "Jiwa",
+            title: "Stella",
             message: "Attach this file to the current browser page?",
             detail:
               file +
@@ -1597,8 +1682,7 @@ async function execute(steps, localOnly, resolveStep) {
       if (before.pressed) {
         inputSent = true;
         await delay(55);
-        await verify();
-        if (guard.unverified) break;
+        if (await finishStepVerify(a, index)) break;
         continue;
       }
       if (["label", "box", "line"].includes(a)) {
@@ -1634,21 +1718,55 @@ async function execute(steps, localOnly, resolveStep) {
           : "Saved " + path.basename(file);
         continue;
       }
-      if (a === "open") {
-        await openProgram(s.text);
-        if (!localOnly) await delay(220);
+      if (a === "open" || a === "open_app" || a === "open_url") {
+        const beforeActive =
+          process.platform === "win32" && !localOnly
+            ? driver.active?.()
+            : null;
+        if (a === "open") await openProgram(s.text);
+        else if (a === "open_app")
+          result = await openAnyApp(s.text, {
+            focusWindow,
+            openKnown: openProgram,
+            knownApps: [...Object.keys(programs), ...windowsApps],
+            openPath: (file) => shell.openPath(file),
+          });
+        else {
+          await openWebsite(s.text, (url) => shell.openExternal(url), {
+            browser: s.target,
+          });
+          result = "Opened " + s.text;
+        }
+        if (!localOnly) {
+          if (process.platform === "win32") {
+            const deadline =
+              performance.now() + (a === "open" ? 1200 : 1500);
+            await delay(220);
+            while (
+              performance.now() < deadline &&
+              (!beforeActive || driver.active?.() === beforeActive)
+            ) {
+              await check();
+              live?.typingPause?.(150);
+              await delay(150);
+            }
+          } else await delay(450);
+        }
         await verify();
-        if (guard.unverified) break;
+        if (guard.unverified || index < steps.length - 1) {
+          inspectNext();
+          break;
+        }
         continue;
       }
       if (a === "wait") {
-        await delay(400);
+        await pauseFor(800);
         continue;
       }
       if (mac && !systemPreferences.isTrustedAccessibilityClient(false))
         throw Error("Allow Accessibility in Settings to control apps.");
       if (s.x != null && (a === "move" || pointerInput)) {
-        const p = {
+        let p = {
           x:
             bounds.x +
             Math.min(bounds.width - 1, Math.round((s.x * bounds.width) / 1000)),
@@ -1674,7 +1792,7 @@ async function execute(steps, localOnly, resolveStep) {
         const started = performance.now();
         for (const point of route) {
           const wait = started + point.t - performance.now();
-          if (wait > 0) await delay(wait);
+          if (wait > 0) await pauseFor(wait);
           await check();
           last = { x: point.x, y: point.y };
           await driver.move(
@@ -1682,7 +1800,7 @@ async function execute(steps, localOnly, resolveStep) {
           );
         }
         if (a.includes("click"))
-          await delay(windows ? settleBeforeClick() : 15);
+          await pauseFor(windows ? settleBeforeClick() : 15);
         if (
           a.includes("click") ||
           (a === "scroll" && process.platform === "win32")
@@ -1694,7 +1812,7 @@ async function execute(steps, localOnly, resolveStep) {
           await delay(35);
           observed = await check();
         }
-        if (process.platform === "win32")
+        if (process.platform === "win32" && (a.includes("click") || s.x != null))
           alignWindowsPointer(last, observed, screen, driver.move, mode);
       }
       if (a.includes("click")) {
@@ -1723,10 +1841,10 @@ async function execute(steps, localOnly, resolveStep) {
           };
           if (alreadyVisible) overlay.webContents.send("mark", pulse);
           else mark(pulse);
-          await delay(240);
+          await pauseFor(240);
           if (token !== epoch) throw Error("Cancelled");
           if (!alreadyVisible) clearOverlay();
-          await delay(35);
+          await pauseFor(35);
         }
       }
       if (a === "scroll") {
@@ -1769,17 +1887,35 @@ async function execute(steps, localOnly, resolveStep) {
             await delay(250);
           },
         });
-      else if (a === "type" && process.platform === "win32")
-        await typeWindowsText(
-          s.text,
-          driver,
-          check,
-          (ms) => {
-            if (!localOnly && token === epoch) live?.typingPause?.(ms);
-            return delay(ms);
-          },
-          target,
-        );
+      else if (a === "type" && process.platform === "win32") {
+        const frontId = frontApp()?.id?.toLowerCase() || "";
+        const canPaste =
+          !localOnly &&
+          typeof clipboard?.writeText === "function" &&
+          typeof clipboard?.readText === "function" &&
+          typeof driver.press === "function" &&
+          (s.text.includes("\n") || s.text.length > 60) &&
+          !["cmd.exe", "powershell.exe"].includes(frontId);
+        if (canPaste) {
+          const prior = clipboard.readText();
+          clipboard.writeText(s.text.replace(/\r?\n/g, "\r\n"));
+          try {
+            await checkKeys();
+            await driver.press("ctrl+v", signal);
+            await pauseFor(220);
+          } finally {
+            clipboard.writeText(prior);
+          }
+        } else {
+          await typeWindowsText(
+            s.text,
+            driver,
+            check,
+            pauseFor,
+            target,
+          );
+        }
+      }
       else if (a === "type") {
         for (const chunk of linux && !driver.gnome
           ? [s.text]
@@ -1790,11 +1926,8 @@ async function execute(steps, localOnly, resolveStep) {
         }
       }
       if (a === "type") guard.wrote(s.text);
-      if (!localOnly) await delay(config.slow ? 250 : 55);
-      await verify();
-      changedStreak = 0;
-      askNext = false;
-      if (guard.unverified) break;
+      if (!localOnly) await pauseFor(config.slow ? 250 : 55);
+      if (await finishStepVerify(a, index)) break;
     } catch (error) {
       if (
         error?.changed &&
@@ -1869,6 +2002,8 @@ function failedStep(step, error) {
 // sent, so don't stop the person with a pause. Tell the model what happened;
 // it gets a fresh screenshot with the result and looks again. If that keeps
 // happening, show the person the current screen and ask once.
+const benignRetry =
+  /^(?:No matching window|The app limits|The app did not accept|Pointer outside the primary|Unsupported (?:app|shortcut|window)|Invalid (?:scroll|text|position)|Could not find an installed app)/i;
 let changedStreak = 0;
 async function recoverChange(
   error,
@@ -1886,7 +2021,14 @@ async function recoverChange(
   }
   if (!error?.changed) {
     if (!handsFree || stoppedByPerson(error)) return null;
-    hub?.notify("step", "Something went wrong · fixing it");
+    const msg = String(error?.message || "");
+    if (!benignRetry.test(msg)) console.warn("[jiwa] step error:", msg);
+    hub?.notify(
+      "step",
+      benignRetry.test(msg)
+        ? "Looking at the screen again"
+        : "Something went wrong · fixing it",
+    );
     return failedStep(step, error) + skipped;
   }
   // Someone who reviews every action, or who approved this one, hears about
@@ -1977,6 +2119,17 @@ function connect(voiceSession = false) {
       settled = delay(55);
     }
   }
+  const brainApiKey =
+    providerEnv.GEMINI_BRAIN_API_KEY || providerEnv.GEMINI_API_KEY;
+  const brainClient =
+    brainApiKey &&
+    new Brain(brainApiKey, {
+      model: providerEnv.GEMINI_BRAIN_MODEL || "gemini-4-hydrogen",
+      effort: providerEnv.GEMINI_BRAIN_EFFORT || "high",
+      onStatus: (text) => {
+        if (busy || voice) status(text);
+      },
+    });
   return (live = new Client(key, {
     prepare,
     voiceSession,
@@ -1984,6 +2137,24 @@ function connect(voiceSession = false) {
     tr: trace,
     provider: mode,
     model: modelSettings(config, providerEnv)[mode],
+    ...(mode === "google" && providerEnv.GEMINI_BRAIN_EFFORT
+      ? { reasoningEffort: providerEnv.GEMINI_BRAIN_EFFORT }
+      : {}),
+    ...(brainClient
+      ? {
+          brain: async (req) => {
+            const started = performance.now();
+            const hints = req.frame
+              ? await guard.observe(req.frame, config.shareControls === true).catch(() => "")
+              : "";
+            try {
+              return await brainClient.think({ ...req, hints });
+            } finally {
+              live?.typingPause?.(Math.round(performance.now() - started));
+            }
+          },
+        }
+      : {}),
     ...(mode === "custom" ? { baseUrl: config.customBaseUrl } : {}),
     ...(mode === "here" ? { server: () => onDevice.start() } : {}),
     speed: config.speed,
@@ -2049,7 +2220,15 @@ function connect(voiceSession = false) {
           /^Paused · Another action/.test(String(error?.message ?? ""))
         )
           throw error;
-        hub?.notify("step", "Something went wrong · fixing it");
+        guard.cached = null;
+        const msg = String(error?.message || "");
+        if (!benignRetry.test(msg)) console.warn("[jiwa] act error:", msg);
+        hub?.notify(
+          "step",
+          benignRetry.test(msg)
+            ? "Looking at the screen again"
+            : "Something went wrong · fixing it",
+        );
         return (
           "That request did not work: " +
           String(error?.message || "Unknown error")
@@ -2749,7 +2928,7 @@ else
       if (startedAtLogin && waylandOnly) return;
       if (!waylandOnly) {
         hub = jiwa.start({
-          hidden: startedAtLogin,
+          hidden: true,
           taskSetting: async (op, value, win) => {
             if (op === "routine" && typeof value === "boolean")
               change("reviewMode", value ? "never" : "all");
@@ -2761,7 +2940,7 @@ else
             if (op === "chooseFile") {
               taskFiles.current = null;
               const selection = await dialog.showOpenDialog(win, {
-                title: "Choose a file for Jiwa",
+                title: "Choose a file for Stella",
                 properties: ["openFile"],
               });
               if (!selection.canceled && !busy && !voice)
@@ -2815,16 +2994,29 @@ else
             ui("open", page === "ai" && !configured() ? "switch" : page);
           },
           dispatch: async (op, text) => {
+            if (op === "voice") {
+              if (visibility) visibility.parked = false;
+              if (bar && !bar.isDestroyed()) {
+                if (bar.isFocused()) bar.blur();
+                if (!bar.isVisible()) bar.showInactive();
+                ui("prepare");
+                ui("listen");
+              }
+              return;
+            }
             await show();
             ui("prepare");
-            if (op === "voice") ui("listen");
-            else if (op === "send") {
+            if (op === "send") {
               request = text;
               await run(text);
             }
           },
         });
         scheduleUpdates();
+        if (!startedAtLogin) {
+          position(compact);
+          visibility.showOnReady(show, voice);
+        }
         return;
       }
       if (!waylandOnly && !config.onboarded)

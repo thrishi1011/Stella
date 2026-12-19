@@ -408,7 +408,7 @@ const pages = {
             value: "never",
             title: tr("Hands-free"),
             detail: tr(
-              "Jiwa never asks. Everything you request runs automatically, and it fixes its own mistakes.",
+              "Stella never asks. Everything you request runs automatically, and it fixes its own mistakes.",
             ),
           },
         ],
@@ -559,7 +559,7 @@ const pages = {
   },
   updates() {
     return [
-      row("Jiwa " + prefs.version, "Beta", ""),
+      row("Stella " + prefs.version, "Beta", ""),
       tip("Updates are manual in this beta."),
     ];
   },

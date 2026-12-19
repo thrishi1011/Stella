@@ -14,6 +14,7 @@ const apps = {
   },
   word: { label: "Word", paths: office("WINWORD.EXE") },
   excel: { label: "Excel", paths: office("EXCEL.EXE") },
+  powerpoint: { label: "PowerPoint", paths: office("POWERPNT.EXE") },
   vscode: {
     label: "VS Code",
     paths: ["Microsoft VS Code/Code.exe"],

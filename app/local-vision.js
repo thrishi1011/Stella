@@ -314,7 +314,7 @@ class LocalVision {
         acted = false,
         last,
         retry;
-      for (let i = 0; i < 20; i++) {
+      for (let i = 0; i < 80; i++) {
         this.arm();
         this.status(dialogue ? "Thinking locally…" : "Looking…");
         if (this.here) await this.server();
@@ -422,7 +422,7 @@ class LocalVision {
         acted = true;
         if (result) messages.push({ role: "user", content: result });
       }
-      throw Error("Paused after 20 steps. Ask to continue.");
+      throw Error("Paused after 80 steps. Ask to continue.");
     } catch (e) {
       if (!signal.aborted)
         this.fail(

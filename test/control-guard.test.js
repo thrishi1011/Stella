@@ -598,3 +598,24 @@ test("open aliases resolve to listed programs and still run without review", () 
     assert.equal(needsReview(step), false, text);
   }
 });
+
+test("hands-free coordinate clicks survive hover animations on the target when foreground app stays the same", async () => {
+  let frontId = "brave.exe";
+  const { guard } = setup({
+    snapshot: () => view(),
+    screen: ["before", "before"],
+    reviewMode: () => "never",
+  });
+  guard.front = () => ({ id: frontId });
+  await guard.observe("before");
+  const verified = await guard.before(click, noop, { usePointer: true });
+  // Simulate YouTube hover preview changing pixels after the pointer arrived.
+  guard.patchMatches = () => false;
+  await guard.recheck(verified, click, { x: 600, y: 400 });
+  // If the foreground window switched away during travel, still abort the click.
+  frontId = "other.exe";
+  await assert.rejects(
+    guard.recheck(verified, click, { x: 600, y: 400 }),
+    /changed/,
+  );
+});

@@ -3,6 +3,7 @@ const { shortcut } = require("./shortcuts");
 const { windowsApps } = require("./windows-apps");
 const windows = require("./window-control");
 const { fileActions, validateFile } = require("./task-files");
+const { parseWebsite, normalizeAppQuery } = require("./launcher");
 const folders = ["desktop", "downloads", "documents", "pictures", "videos"];
 const programs = {
   calendar: ["Calendar", "outlookcal:"],
@@ -31,6 +32,8 @@ const aliases = {
   "microsoft edge": "edge",
   "microsoft word": "word",
   "microsoft excel": "excel",
+  "microsoft powerpoint": "powerpoint",
+  "power point": "powerpoint",
   "microsoft teams": "teams",
   "visual studio code": "vscode",
   "vs code": "vscode",
@@ -127,7 +130,7 @@ function normalizeShortcut(value) {
 // Workflows also accept these prefixes but their values are case-sensitive.
 function withoutCommandPrefix(input) {
   return input
-    .replace(/^(?:hey,?\s+)?open\s*sky,?\s+/i, "")
+    .replace(/^(?:hey,?\s+)?(?:open\s*sky|stella),?\s+/i, "")
     .replace(/^(?:please,?\s+)?(?:can|could)\s+you\s+/i, "")
     .replace(/^please,?\s+/i, "");
 }
@@ -264,6 +267,8 @@ const actions = [
   ...windows.operations,
   ...fileActions,
   "open",
+  "open_app",
+  "open_url",
   "move",
   "click",
   "double_click",
@@ -307,13 +312,13 @@ const tool = {
               description:
                 "For window commands use a named app (" +
                 Object.keys(windows.apps).join(", ") +
-                "). For save_screenshot omit text or use desktop, documents, downloads, pictures or choose. For select_file give a basename or omit it for a picker. For gmail_compose provide one email address. Omit text for attach_file. Otherwise literal typing, label, shortcut or app name: " +
+                "). For save_screenshot omit text or use desktop, documents, downloads, pictures or choose. For select_file give a basename or omit it for a picker. For gmail_compose provide one email address. Omit text for attach_file. For open_app give any desktop or Start Menu app name (e.g. PowerPoint, Discord, Brave, Paint). For open_url give any website URL or domain (e.g. https://claude.ai, youtube.com). Otherwise literal typing, label, shortcut or listed app name: " +
                 appNames.join(", "),
             },
             target: {
               type: "string",
               description:
-                "For clicks: the visible text or accessible name of the element to click, e.g. Search or Subscribe. Used to land exactly on it.",
+                "For clicks: the visible text or accessible name of the element to click, e.g. Search or Subscribe. Used to land exactly on it. For open_url: optional browser name (e.g. Brave, Chrome, Edge).",
             },
             dy: {
               type: "integer",
@@ -327,7 +332,7 @@ const tool = {
               type: "string",
               enum: effects,
               description:
-                "What this step itself causes. pay: buys, books or orders. delete: removes anything. send: sends, posts, publishes or shares. move: moves or renames files. run: runs a command. agree: accepts terms, installs or grants access. Otherwise none. Jiwa handles any approval itself; never ask the user.",
+                "What this step itself causes. pay: buys, books or orders. delete: removes anything. send: sends, posts, publishes or shares. move: moves or renames files. run: runs a command. agree: accepts terms, installs or grants access. Otherwise none. Stella handles any approval itself; never ask the user.",
             },
           },
         },
@@ -352,7 +357,7 @@ function validate(steps) {
       s.text = appName(s.text);
     }
     if (
-      ["open", "type", "press", "label"].includes(a) &&
+      ["open", "open_app", "open_url", "type", "press", "label"].includes(a) &&
       (typeof s.text !== "string" || !s.text || s.text.length > 5000)
     )
       throw Error("Invalid text");
@@ -366,7 +371,8 @@ function validate(steps) {
               .trim()
               .slice(0, 120)
           : "";
-      if (target && a.includes("click")) s.target = target;
+      if (target && (a.includes("click") || a === "open_url"))
+        s.target = target;
       else delete s.target;
     }
     if (a === "open") {
@@ -374,12 +380,22 @@ function validate(steps) {
       if (!appNames.includes(name)) throw Error("Unsupported app");
       s.text = name;
     }
+    if (a === "open_app") s.text = normalizeAppQuery(s.text);
+    if (a === "open_url") s.text = parseWebsite(s.text);
     if (a === "press") {
       s.text = normalizeShortcut(s.text);
       if (!chordOnly.test(s.text)) throw Error("Unsupported shortcut");
     }
-    if (a === "scroll" && (!Number.isInteger(s.dy) || Math.abs(s.dy) > 3000))
-      throw Error("Invalid scroll amount");
+    if (a === "scroll") {
+      if (
+        typeof s.dy !== "number" ||
+        !Number.isFinite(s.dy) ||
+        Math.abs(s.dy) > 3000
+      )
+        throw Error("Invalid scroll amount");
+      s.dy = Math.round(s.dy);
+      if (!s.dy) throw Error("Invalid scroll amount");
+    }
     if (
       a === "record" &&
       (!Number.isInteger(s.seconds) || s.seconds < 1 || s.seconds > 15)
@@ -403,6 +419,19 @@ function validate(steps) {
   }
   return steps;
 }
+function recoverableToolError(steps, error) {
+  if (!Array.isArray(steps) || !steps.length) return null;
+  const msg = String(error?.message || "");
+  if (/^Expected 1–\d+ actions$/.test(msg))
+    return `No actions ran. Keep each batch to 1–${maxSteps} actions, inspect the updated screen after each batch, and continue step by step until the entire task is done.`;
+  if (msg === "Unsupported app")
+    return "No actions ran. Use open_app (not open) to open any installed desktop app or program by name, then continue the task.";
+  if (msg === "Unsupported shortcut")
+    return "No actions ran: unsupported shortcut. Click the visible button on screen or use supported keys (primary+a/c/v/l/r, enter, tab, escape, arrows), then continue the task.";
+  if (msg === "Unsupported window target")
+    return "No actions ran: unsupported window target. Use open_app to open or focus that app, or click it directly on screen, then continue the task.";
+  return null;
+}
 module.exports = {
   chineseCommands,
   spoken,
@@ -413,6 +442,7 @@ module.exports = {
   programs,
   folders,
   validate,
+  recoverableToolError,
   tool,
   maxSteps,
 };

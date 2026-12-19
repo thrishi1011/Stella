@@ -19,7 +19,7 @@ $engine.LoadGrammar([System.Speech.Recognition.Grammar]::new($grammar))
 try {
  if($TestAudio){
    $voice=[System.Speech.Synthesis.SpeechSynthesizer]::new()
-   foreach($text in 'hey jeeva','hey jeeva open notepad','open calculator','stop'){
+   foreach($text in 'hey stella','hey stella open notepad','open calculator','stop'){
     $stream=[IO.MemoryStream]::new()
     $voice.SetOutputToWaveStream($stream)
     $voice.Speak($text)
@@ -34,10 +34,27 @@ try {
    $voice.Dispose()
    exit
  }
+ $engine.InitialSilenceTimeout=[TimeSpan]::Zero
+ $engine.BabbleTimeout=[TimeSpan]::FromSeconds(2)
+ $engine.EndSilenceTimeout=[TimeSpan]::FromMilliseconds(120)
+ $engine.EndSilenceTimeoutAmbiguous=[TimeSpan]::FromMilliseconds(180)
  $engine.SetInputToDefaultAudioDevice()
+ $sub=Register-ObjectEvent -InputObject $engine -EventName SpeechRecognized -SourceIdentifier 'StellaWake'
+ $engine.RecognizeAsync([System.Speech.Recognition.RecognizeMode]::Multiple)
  [Console]::WriteLine('READY')
+ [Console]::Out.Flush()
  while($true){
-   $r=$engine.Recognize([TimeSpan]::FromSeconds(5))
-   if($null -ne $r -and $r.Confidence -ge 0.76){[Console]::WriteLine('HEARD '+$r.Text)}
+   $ev=Wait-Event -SourceIdentifier 'StellaWake' -Timeout 1
+   if($null -eq $ev){continue}
+   Remove-Event -EventIdentifier $ev.EventIdentifier -ErrorAction SilentlyContinue
+   $r=$ev.SourceEventArgs.Result
+   if($null -ne $r -and $r.Confidence -ge 0.56){
+     [Console]::WriteLine('HEARD '+$r.Text)
+     [Console]::Out.Flush()
+   }
  }
-} finally {$engine.Dispose()}
+} finally {
+ if($sub){Unregister-Event -SourceIdentifier 'StellaWake' -ErrorAction SilentlyContinue}
+ try{$engine.RecognizeAsyncCancel()}catch{}
+ $engine.Dispose()
+}

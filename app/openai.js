@@ -106,7 +106,10 @@ class Google extends WhisperGateway {
   static endpoint =
     "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
   options() {
-    return { reasoning_effort: "low" };
+    const effort =
+      this.reasoningEffort ||
+      (/neon|carbon/i.test(String(this.model || "")) ? "high" : "low");
+    return { reasoning_effort: effort };
   }
 }
 module.exports = { OpenAI, Google, input, readResponse };
