@@ -26,6 +26,7 @@
     "test:gemini": "node scripts/check-gemini.js",
     "test:local": "node scripts/start.js scripts/check-local.js",
     "test:scroll": "node scripts/start.js scripts/check-scroll.js",
+    "check:wake": "node scripts/check-wake.js",
     "results": "node scripts/results.js",
     "post": "node scripts/post.js",
     "verify:mac": "bash scripts/verify-mac.sh",
