@@ -205,7 +205,9 @@ test("Chinese pointing leaves ambiguous, stale and compound requests alone", asy
   assert.equal(reads, 0);
 });
 test("centered navigation buttons require approval before native activation", async () => {
-  const { guard, events } = setup({ screen: ["before", "after"] });
+  const { guard, events } = setup({
+    screen: ["before", "after", "after", "after", "after"],
+  });
   await guard.observe("before");
   assert.deepEqual(await guard.before(click, noop), { pressed: true });
   assert.deepEqual(events, ["ask", "press"]);
@@ -508,33 +510,46 @@ test("aborted or empty reads in before() never overwrite observation", async () 
   );
   assert.equal(empty.observation, null);
 });
-test("a late screen update is sampled once without sending more input", async () => {
+test("a late screen update settles without sending more input", async () => {
+  const frames = ["before", "before", "after", "after", "after", "after"];
+  let last = "before";
   const { guard, events } = setup({
-    screen: ["before", "before", "after", "after", "next"],
+    screen: frames,
   });
+  guard.read = async () => {
+    if (frames.length) last = frames.shift();
+    return last;
+  };
   await guard.observe("before");
   await guard.before(click, noop);
   assert.match(await guard.after(click, false), /screen changed/);
+  frames.push("after", "next", "next", "next", "next");
   await guard.before(click, noop);
   assert.match(await guard.after(click, false), /screen changed/);
   assert.deepEqual(events, ["ask", "press", "ask", "press"]);
 });
 test("unrelated motion cannot confirm a click or unlock dependent input", async () => {
-  const { guard } = setup({ screen: ["before", "clock1", "clock2"] });
+  const frames = ["before", "clock1", "clock2"];
+  let last = "before";
+  const { guard } = setup({ screen: frames });
+  guard.read = async () => {
+    if (frames.length) last = frames.shift();
+    return last;
+  };
   await guard.observe("before");
   await guard.before(click, noop);
   const samples = [];
   guard.patchMatches = (baseline, current, step) => {
-    assert.equal(baseline, "before");
     assert.equal(step, click);
-    samples.push(current);
+    if (baseline === "before") samples.push(current);
     return true;
   };
   assert.match(
     await guard.after(click, true),
     /near the click.*Remaining actions were skipped/,
   );
-  assert.deepEqual(samples, ["clock1", "clock2"]);
+  assert.equal(samples[0], "clock1");
+  assert.ok(samples.includes("clock2"));
   assert.equal(guard.takeFrame(), "clock2");
   assert.equal(guard.unverifiedClick, true);
   await assert.rejects(
@@ -545,15 +560,22 @@ test("unrelated motion cannot confirm a click or unlock dependent input", async 
   assert.equal(guard.unverifiedClick, false);
 });
 test("delayed local feedback counts and unrelated actions keep whole-frame checks", async () => {
-  const { guard } = setup({ screen: ["clock", "local", "scrolled"] });
+  const frames = ["clock", "local", "local", "local", "local"];
+  let last = "clock";
+  const { guard } = setup({ screen: frames });
+  guard.read = async () => {
+    if (frames.length) last = frames.shift();
+    return last;
+  };
   guard.patchMatches = (baseline, current, step) => {
     assert.equal(step, click);
-    return current === "clock";
+    return baseline === current || (baseline === "before" && current === "clock");
   };
   await guard.observe("before");
   assert.match(await guard.after(click, false), /screen changed/);
   assert.equal(guard.takeFrame(), "local");
   assert.equal(guard.unverified, false);
+  frames.push("scrolled", "scrolled", "scrolled", "scrolled");
   assert.match(
     await guard.after({ action: "scroll", dy: 3 }, false),
     /screen changed/,

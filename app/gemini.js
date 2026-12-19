@@ -90,12 +90,12 @@ class ScreenStream {
     this.controller.abort();
     this.previous = null;
   }
-  async update(inline = false) {
+  async update(inline = false, preferCached = false) {
     const { signal } = this.controller;
     while (this.reading) await this.reading;
     if (signal.aborted) return;
     clearTimeout(this.timer);
-    this.reading = this.capture(signal, inline);
+    this.reading = this.capture(signal, inline, preferCached);
     try {
       return await this.reading;
     } finally {
@@ -107,8 +107,8 @@ class ScreenStream {
         );
     }
   }
-  async capture(signal, inline) {
-    let frame = await this.frame(this.continuous);
+  async capture(signal, inline, preferCached = false) {
+    let frame = await this.frame(this.continuous && !preferCached);
     // Gemini's ordered content and tool responses accept an inline image.
     // This keeps a new observation tied to the exact request that needs it.
     if (inline && !signal.aborted) {
@@ -598,7 +598,7 @@ class Gemini {
       for (const id of ids) this.seen.add(id);
       try {
         this.deadline(turn);
-        const data = await this.screen.update(this.direct);
+        const data = await this.screen.update(this.direct, true);
         if (this.turn !== turn) return;
         const results = [];
         for (const c of calls) {
@@ -853,7 +853,7 @@ class Gemini {
       }
       this.arm();
       this.deadline(turn);
-      const data = await this.screen.update(this.direct);
+      const data = await this.screen.update(this.direct, true);
       if (this.turn !== turn) return;
       const lastOut = String(results.at(-1)?.response?.output || "");
       if (

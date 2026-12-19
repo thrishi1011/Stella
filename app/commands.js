@@ -326,7 +326,7 @@ const tool = {
             },
             seconds: {
               type: "number",
-              description: "Recording length, 1–15 seconds",
+              description: "For record: 1–15 seconds. For wait: optional 1–10 seconds (default 0.8).",
             },
             effect: {
               type: "string",
@@ -401,6 +401,12 @@ function validate(steps) {
       (!Number.isInteger(s.seconds) || s.seconds < 1 || s.seconds > 15)
     )
       throw Error("Record 1–15 seconds");
+    if (
+      a === "wait" &&
+      s.seconds !== undefined &&
+      (!Number.isFinite(s.seconds) || s.seconds < 1 || s.seconds > 10)
+    )
+      throw Error("Wait 1–10 seconds");
     if (
       ["move", "label", "line", "box", "copy_region"].includes(a) ||
       x != null ||

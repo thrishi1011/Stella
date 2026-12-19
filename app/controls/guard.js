@@ -9,6 +9,7 @@ const {
   nameScore,
 } = require("./map");
 const { cost, needsHand } = require("./cost");
+const { waitForStable, settleLimits } = require("./settle");
 
 const uncertain =
   "No visible change. Inspect the next image. Do not repeat this input or assume it worked.";
@@ -103,6 +104,7 @@ class Guard {
     patchMatches,
     showLabel,
     delay = wait,
+    settle,
     reviewMode = () => "all",
     front = () => null,
   }) {
@@ -114,6 +116,7 @@ class Guard {
       patchMatches,
       showLabel,
       delay,
+      settle,
       reviewMode,
       front,
     });
@@ -319,7 +322,7 @@ class Guard {
   takeFrame() {
     const cached = this.cached;
     this.cached = null;
-    return cached && performance.now() - cached.at < 180 ? cached.frame : null;
+    return cached && performance.now() - cached.at < 1000 ? cached.frame : null;
   }
   async before(
     step,
@@ -523,7 +526,7 @@ class Guard {
     signal.throwIfAborted();
     if (!this.patchMatches(frame, now, step)) stale(reviewed);
   }
-  async after(step, more) {
+  async after(step, more, check) {
     if (!mutates(step)) return "";
     // Any other input can send the words or open another conversation.
     if (!["type", "scroll"].includes(step.action)) this.typed = null;
@@ -540,16 +543,20 @@ class Guard {
       step.action.includes("click") &&
       Number.isFinite(step.x) &&
       Number.isFinite(step.y);
-    const unchanged = (frame) =>
-      frame === observation.frame ||
-      (local && this.patchMatches(observation.frame, frame, step));
-    let frame = await next();
-    let same = unchanged(frame);
-    if (same) {
-      await this.delay(120);
-      frame = await next();
-      same = unchanged(frame);
-    }
+    const unchanged = (a, b) =>
+      a === b || (local && this.patchMatches(a, b, step));
+    const limits = { ...settleLimits(step), ...(this.settle || {}) };
+    const settled = await waitForStable({
+      read: next,
+      same: unchanged,
+      baseline: observation.frame,
+      ...limits,
+      signal,
+      check,
+      delay: this.delay,
+    });
+    const frame = settled.frame;
+    const same = unchanged(observation.frame, frame);
     this.unverified = same;
     this.unverifiedClick = same && local;
     this.retry = this.unverified ? this.attempt : null;

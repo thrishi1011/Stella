@@ -1566,7 +1566,10 @@ async function execute(steps, localOnly, resolveStep) {
       const verify = async () => {
         if (localOnly) return;
         if (token !== epoch) throw Error("Cancelled");
-        const feedback = await guard.after(s, index < steps.length - 1);
+        const verifyStart = performance.now();
+        const feedback = await guard.after(s, index < steps.length - 1, check);
+        if (token === epoch)
+          live?.typingPause?.(Math.round(performance.now() - verifyStart));
         if (feedback) result = [result, feedback].filter(Boolean).join(" ");
       };
       const finishStepVerify = async (a, stepIndex) => {
@@ -1760,7 +1763,14 @@ async function execute(steps, localOnly, resolveStep) {
         continue;
       }
       if (a === "wait") {
-        await pauseFor(800);
+        const total = s.seconds ? Math.round(s.seconds * 1000) : 800;
+        let waited = 0;
+        while (waited < total) {
+          const chunk = Math.min(250, total - waited);
+          await pauseFor(chunk);
+          await check();
+          waited += chunk;
+        }
         continue;
       }
       if (mac && !systemPreferences.isTrustedAccessibilityClient(false))
