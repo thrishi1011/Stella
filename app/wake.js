@@ -37,6 +37,13 @@ function classifyWakeError(raw) {
         : "No English Windows speech recognizer installed. Install English speech in Windows Settings → Time & language → Speech.",
     };
   }
+  if (lower.includes("device-busy") || lower.includes("in use") || lower.includes("busy")) {
+    return {
+      permanent: false,
+      code: "device-busy",
+      message: "Microphone is busy in another app. Will retry when available.",
+    };
+  }
   if (
     lower.includes("no-microphone") ||
     lower.includes("no audio input") ||
@@ -49,13 +56,6 @@ function classifyWakeError(raw) {
       code: "no-microphone",
       message:
         "Microphone unavailable or permission denied. Check Windows Settings → Privacy & security → Microphone.",
-    };
-  }
-  if (lower.includes("device-busy") || lower.includes("in use") || lower.includes("busy")) {
-    return {
-      permanent: false,
-      code: "device-busy",
-      message: "Microphone is busy in another app. Will retry when available.",
     };
   }
   if (

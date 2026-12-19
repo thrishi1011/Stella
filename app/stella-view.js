@@ -163,16 +163,31 @@ function paint(d) {
     lab = false;
     dictating = false;
   }
-  const wake = d.wake !== "off",
+  const wakeActive = ["armed", "standby", "awake", "starting"].includes(d.wake),
     listening = d.voice || dictating || d.wake === "awake";
+  const wakeLabel =
+    d.wake === "armed" || d.wake === "standby" || d.wake === "awake"
+      ? "Hey Stella: ready" + (d.wakeRecognizer ? ` (${d.wakeRecognizer})` : "")
+      : d.wake === "starting"
+        ? "Hey Stella: starting"
+        : d.wake === "error"
+          ? "Hey Stella: error: " + (d.wakeError || "unavailable")
+          : d.wakePref === "off"
+            ? "Hey Stella is off. Turn it on."
+            : "Hey Stella: off";
+  if ($("wakeStatus")) $("wakeStatus").textContent = wakeLabel;
   $("privacy").textContent = d.startingMic
     ? "Mic starting"
     : listening
       ? "Mic on · Listening"
-      : wake
-        ? "Mic on · Hey Stella"
-        : "Mic off";
-  $("privacy").classList.toggle("on", wake || listening);
+      : wakeActive
+        ? d.wake === "starting"
+          ? "Hey Stella · starting"
+          : "Hey Stella · ready"
+        : d.wake === "error"
+          ? "Hey Stella · error"
+          : "Mic off";
+  $("privacy").classList.toggle("on", wakeActive || listening);
   $("state").textContent = d.startingMic
     ? "Starting voice…"
     : lab
@@ -181,8 +196,10 @@ function paint(d) {
         ? "Listening…"
         : d.active
           ? "Working…"
-          : wake
-            ? "Say “Hey Stella”"
+          : wakeActive
+            ? d.wake === "starting"
+              ? "Starting “Hey Stella”…"
+              : "Say “Hey Stella”"
             : "What can I do for you?";
   $("hint").textContent = d.startingMic
     ? "Wait for Listening before speaking."
@@ -194,11 +211,16 @@ function paint(d) {
           ? "Speak one English command."
           : d.wake === "awake"
             ? "Try “open calculator” or “scroll down”."
-            : wake
-              ? d.wake === "armed"
-                ? "Wake to start AI voice and screen sharing."
-                : "Follow up within 30 seconds without repeating Hey Stella."
-              : "Type a command or use the microphone.";
+            : d.wake === "error"
+              ? d.wakeError || "Check microphone and Windows speech."
+              : wakeActive
+                ? d.wake === "armed"
+                  ? "Wake to start AI voice and screen sharing."
+                  : "Follow up within 30 seconds without repeating Hey Stella."
+                : d.wakePref === "off" && d.windows
+                  ? "Hey Stella is off. Turn it on."
+                  : "Type a command or use the microphone.";
+  const wake = wakeActive;
   $("wave").classList.toggle("active", !!(listening || d.active || lab));
   const micModel =
     d.provider === "chatgpt" &&
@@ -213,6 +235,23 @@ function paint(d) {
     $("detail").textContent = "Text: " + d.model + " · Voice: " + micModel;
   for (const b of all("[data-start]"))
     b.textContent = wake ? "Turn off Hey Stella" : "Enable “Hey Stella”";
+  if ($("testWake")) {
+    $("testWake").onclick = async () => {
+      const btn = $("testWake");
+      const out = $("wakeReport");
+      btn.disabled = true;
+      out.hidden = false;
+      out.textContent = "Testing microphone and speech recognizer…";
+      try {
+        const res = await pilot.send("test-wake");
+        out.textContent = typeof res === "string" ? res : "Done.";
+      } catch {
+        out.textContent = "Could not run wake test.";
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  }
   $("mode").disabled = wake;
   $("liveReplies").checked = d.liveReplies !== false;
   if (d.kind === "heard") {
@@ -282,7 +321,8 @@ for (const b of all("[data-text]"))
 const dialog = document.querySelector("dialog");
 for (const b of all("[data-start]"))
   b.onclick = () => {
-    if (current.wake !== "off") return action("stop");
+    if (["armed", "standby", "awake", "starting"].includes(current.wake))
+      return action("wake", "off");
     if ($("mode").value === "live" && !current.direct) {
       toast("Select a direct voice model first.");
       tab("models");

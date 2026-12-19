@@ -4,6 +4,7 @@ const path = require("node:path"),
   { spawn } = require("node:child_process");
 
 const { translateCommand, search } = require("./stella-commands");
+const { WakeManager } = require("./wake-manager");
 function chrome() {
   for (const key of ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]) {
     const root = process.env[key];
@@ -41,49 +42,103 @@ function start(adapter) {
   try {
     sound = fs.readFileSync(soundPath, "utf8") !== "off";
   } catch {}
-  // Save wake preference ("live", "local", or "off") so "Hey Stella" works
-  // automatically on launch once a live voice model is ready.
-  const wakePath = path.join(app.getPath("userData"), "stella-wake.txt");
-  let wakePref = null;
-  try {
-    const saved = fs.readFileSync(wakePath, "utf8").trim();
-    if (["live", "local", "off"].includes(saved)) wakePref = saved;
-  } catch {}
-  const saveWake = (value) => {
-    wakePref = value;
-    try {
-      fs.writeFileSync(wakePath, value);
-    } catch {}
-  };
-  let listener,
-    wakeState = "off",
-    // "live" or "local" while the person wants Hey Stella. An AI voice session
-    // pauses the listener; it comes back when that session ends.
-    wakeMode = null,
-    wakeRetries = 0,
-    idle,
-    pending = false;
-  const maybeAutoWake = () => {
-    if (
-      !windows ||
-      listener ||
-      wakeMode ||
-      openingPage ||
-      lab ||
-      dictation ||
-      pending ||
-      adapter.state().active ||
-      wakePref === "off"
-    )
-      return;
-    const canLive = !!adapter.state().direct;
-    if ((wakePref === "live" || wakePref == null) && canLive) enableWake(true);
-    else if (wakePref === "local") enableWake(false);
-  };
+  const wake = new WakeManager({
+    userData: app.getPath("userData"),
+    scriptPath: script("wake.ps1"),
+    enabled: windows,
+    isDestroyed: () => w.isDestroyed(),
+    isActive: () => !!adapter.state().active,
+    canLive: () => !!adapter.state().direct,
+    onEvent: (kind, text) => notify(kind, text),
+    onHeard: async ({ cmd, cloud, child, standby }) => {
+      if (cmd === "stop") {
+        chime("off");
+        halt();
+        return;
+      }
+      const startLive = cloud && cmd === "wake";
+      if (cmd === "sleep") {
+        chime("off");
+        generation++;
+        standby();
+        return;
+      }
+      chime("on");
+      wake.wakeState = cloud ? "armed" : "awake";
+      wake.armIdle(standby, 30000);
+      if (cmd === "help") {
+        notify(
+          "wake",
+          "Try open Notepad, open Chrome, open calculator, scroll down or show numbers.",
+        );
+        return;
+      }
+      if (cmd === "wake" && !cloud) {
+        notify("wake", "Listening for commands for 30 seconds");
+        return;
+      }
+      if (wake.pending || openingPage || adapter.state().active) {
+        notify("wake", "Busy. Repeat when ready.");
+        return;
+      }
+      const token = ++generation;
+      wake.setPending(true);
+      if (startLive) {
+        wake.disable();
+        notify("wake", "Listening…");
+      } else notify("wake", "Heard · " + cmd);
+      try {
+        if (cmd === "youtube search") {
+          wake.disable();
+          show();
+          await new Promise((r) => setTimeout(r, 300));
+          if (token === generation && !w.isDestroyed())
+            dictate("YouTube par ");
+          return;
+        }
+        if (cmd === "open youtube") {
+          await web(cmd);
+          return;
+        }
+        if (w.isFocused()) {
+          w.minimize();
+          await new Promise((r) => setTimeout(r, 150));
+        }
+        if (startLive && !adapter.state().direct) {
+          notify(
+            "error",
+            "Direct voice provider not ready. Re-arming Hey Stella.",
+          );
+          wake.scheduleRearm(1000);
+          return;
+        }
+        if (
+          token !== generation ||
+          w.isDestroyed() ||
+          adapter.state().active ||
+          (!startLive && wake.listener !== child)
+        ) {
+          if (startLive && !adapter.state().active) wake.scheduleRearm(1000);
+          return;
+        }
+        await adapter.dispatch(
+          startLive ? "voice" : "send",
+          startLive ? "" : cmd,
+        );
+      } catch {
+        notify("error", "Command interrupted");
+        if (startLive && !adapter.state().active) wake.scheduleRearm(1000);
+      } finally {
+        wake.setPending(false);
+      }
+    },
+  });
+  const maybeAutoWake = () =>
+    wake.maybeAutoWake({ blocked: !!(openingPage || lab || dictation) });
   const state = () => ({
     ...adapter.state(),
     theme: nativeTheme.themeSource,
-    wake: wakeState,
+    ...wake.status(),
     sound,
     // Hey Stella, dictation and spoken replies use Windows speech.
     windows,
@@ -99,150 +154,10 @@ function start(adapter) {
     pulse.webContents.send("stella:chime", kind);
   }
   function disableWake() {
-    clearTimeout(idle);
-    wakeState = "off";
-    if (listener) {
-      listener.kill();
-      listener = null;
-    }
+    wake.disable();
   }
   function enableWake(cloud) {
-    wakeMode = cloud ? "live" : "local";
-    const { Listener } = require("./wake");
-    const session = new Listener();
-    const { SystemRoot, APPDATA, LOCALAPPDATA, USERPROFILE, TEMP, PATH } =
-      process.env;
-    const child = (listener = spawn(
-      path.join(SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe"),
-      ["-NoProfile", "-NonInteractive", "-File", script("wake.ps1")],
-      {
-        env: { SystemRoot, APPDATA, LOCALAPPDATA, USERPROFILE, TEMP, PATH },
-        windowsHide: true,
-        stdio: ["ignore", "pipe", "ignore"],
-      },
-    ));
-    wakeState = "starting";
-    notify("wake", "Starting local speech recognition");
-    const failed = () => {
-      if (listener !== child) return;
-      listener = null;
-      wakeState = "off";
-      if (wakePref !== "off" && wakeRetries < 3 && !w.isDestroyed()) {
-        wakeRetries++;
-        setTimeout(() => {
-          if (
-            wakeMode &&
-            !listener &&
-            !w.isDestroyed() &&
-            !adapter.state().active
-          )
-            enableWake(wakeMode === "live");
-        }, 1500);
-        return;
-      }
-      wakeMode = null;
-      disableWake();
-      notify(
-        "error",
-        "Check microphone permission and Windows English (US) speech.",
-      );
-    };
-    child.on("error", failed);
-    child.on("exit", failed);
-    require("node:readline")
-      .createInterface({ input: child.stdout })
-      .on("line", async (line) => {
-        if (listener !== child) return;
-        const standby = () => {
-          wakeRetries = 0;
-          wakeState = cloud ? "armed" : "standby";
-          notify(
-            "wake",
-            cloud ? "Say Hey Stella to start AI voice" : "Say Hey Stella to wake",
-          );
-        };
-        if (line === "READY") {
-          standby();
-          return;
-        }
-        if (!line.startsWith("HEARD ")) return;
-        const cmd = session.hear(line.slice(6), Date.now(), cloud);
-        if (!cmd) return;
-        if (cmd === "stop") {
-          chime("off");
-          halt();
-          return;
-        }
-        const startLive = cloud && cmd === "wake";
-        clearTimeout(idle);
-        if (cmd === "sleep") {
-          chime("off");
-          generation++;
-          standby();
-          return;
-        }
-        chime("on");
-        wakeState = cloud ? "armed" : "awake";
-        idle = setTimeout(standby, 30000);
-        if (cmd === "help") {
-          notify(
-            "wake",
-            "Try open Notepad, open Chrome, open calculator, scroll down or show numbers.",
-          );
-          return;
-        }
-        if (cmd === "wake" && !cloud) {
-          notify("wake", "Listening for commands for 30 seconds");
-          return;
-        }
-        if (pending || openingPage || adapter.state().active) {
-          notify("wake", "Busy. Repeat when ready.");
-          return;
-        }
-        const token = ++generation;
-        pending = true;
-        if (startLive) {
-          disableWake();
-          notify(
-            "wake",
-            "Starting AI voice. Wait for Listening before speaking.",
-          );
-        } else notify("wake", "Heard · " + cmd);
-        try {
-          if (cmd === "youtube search") {
-            disableWake();
-            show();
-            await new Promise((r) => setTimeout(r, 300));
-            if (token === generation && !w.isDestroyed())
-              dictate("YouTube par ");
-            return;
-          }
-          if (cmd === "open youtube") {
-            await web(cmd);
-            return;
-          }
-          if (w.isFocused()) {
-            w.minimize();
-            await new Promise((r) => setTimeout(r, 150));
-          }
-          if (
-            token !== generation ||
-            w.isDestroyed() ||
-            adapter.state().active ||
-            (!startLive && listener !== child) ||
-            (startLive && !adapter.state().direct)
-          )
-            return;
-          await adapter.dispatch(
-            startLive ? "voice" : "send",
-            startLive ? "" : cmd,
-          );
-        } catch {
-          notify("error", "Command interrupted");
-        } finally {
-          pending = false;
-        }
-      });
+    wake.enable(cloud);
   }
   // Fit the dashboard on small or scaled screens, centered in the work area.
   const area = require("electron").screen.getPrimaryDisplay().workArea;
@@ -278,7 +193,7 @@ function start(adapter) {
     speaker,
     speak = false;
   function speakReply(text) {
-    if (!speak || listener || dictation || adapter.state().voice || !text)
+    if (!speak || wake.listener || dictation || adapter.state().voice || !text)
       return;
     if (speaker) speaker.kill();
     const { SystemRoot, APPDATA, LOCALAPPDATA, USERPROFILE, TEMP, PATH } =
@@ -328,24 +243,15 @@ function start(adapter) {
   pulse.loadFile(path.join(__dirname, "pulse.html"));
   w.on("restore", () => pulse.isDestroyed() || pulse.hide());
   const notify = (kind, text = "") => {
-    if (kind === "voice" || kind === "stop") disableWake();
+    if (kind === "voice") disableWake();
     if (kind === "prefs" && !w.isDestroyed()) maybeAutoWake();
     if (kind === "voice") chime("on");
-    if (kind === "ended" || kind === "stop") {
+    if (kind === "ended" || kind === "stop" || kind === "error") {
       if (kind === "ended") chime("off");
-      // Hands-free: listen for Hey Stella again once the AI voice session ends
-      // or recovers from an interrupted start (unless turned off by halt()).
-      if (wakeMode && !listener && !w.isDestroyed())
-        setTimeout(() => {
-          if (
-            wakeMode &&
-            !listener &&
-            !w.isDestroyed() &&
-            !adapter.state().voice &&
-            !adapter.state().active
-          )
-            enableWake(wakeMode === "live");
-        }, 700);
+      // Hands-free: re-arm Hey Stella when AI voice ends, stops, or errors
+      // (unless turned off explicitly by user toggle).
+      if (wake.wakeMode && !wake.listener && !w.isDestroyed())
+        wake.scheduleRearm(kind === "error" ? 1000 : 700);
     }
     if (!w.isDestroyed())
       w.webContents.send("stella:event", { kind, text, ...state() });
@@ -388,10 +294,9 @@ function start(adapter) {
       );
     }
   };
-  function halt() {
-    wakeMode = null;
+  function halt({ turnOffWake = false } = {}) {
     expires = 0;
-    disableWake();
+    wake.stop({ turnOff: turnOffWake });
     generation++;
     if (speaker) {
       speaker.kill();
@@ -406,7 +311,7 @@ function start(adapter) {
       lab = null;
     }
     adapter.stop();
-    notify("stop", "Session stopped");
+    notify("stop", turnOffWake ? "Hey Stella turned off" : "Session stopped");
   }
   function dictate(prefix = "") {
     const { SystemRoot, APPDATA, LOCALAPPDATA, USERPROFILE, TEMP, PATH } =
@@ -432,11 +337,12 @@ function start(adapter) {
         else notify("error", "I missed the search. Say YouTube search again.");
         if (
           !w.isDestroyed() &&
-          !listener &&
+          !wake.listener &&
           !adapter.state().active &&
-          resumeToken === generation
+          resumeToken === generation &&
+          wake.wakeMode
         )
-          enableWake(wakeMode === "live");
+          enableWake(wake.wakeMode === "live");
         return;
       }
       if (text)
@@ -619,16 +525,46 @@ function start(adapter) {
         typeof data === "string" &&
         /^(stop|ruko|रुको)$/i.test(data.trim()))
     ) {
-      if (op === "stop" && (listener || wakeMode)) saveWake("off");
+      // Stop/Esc ends the active task and keeps Hey Stella armed.
       return halt();
     }
+    if (op === "test-wake") {
+      if (!windows) return "Wake diagnostics are Windows-only.";
+      const { execFile } = require("node:child_process");
+      const ps = path.join(
+        process.env.SystemRoot || "C:\\Windows",
+        "System32/WindowsPowerShell/v1.0/powershell.exe",
+      );
+      const run = (flag) =>
+        new Promise((resolve) => {
+          execFile(
+            ps,
+            ["-NoProfile", "-NonInteractive", "-File", script("wake.ps1"), flag],
+            { encoding: "utf8", timeout: 15_000, windowsHide: true },
+            (err, stdout, stderr) =>
+              resolve(
+                [stdout, stderr, err ? `Exit: ${err.message}` : ""]
+                  .filter(Boolean)
+                  .join("\n")
+                  .trim(),
+              ),
+          );
+        });
+      const [listOut, audioOut] = await Promise.all([
+        run("-List"),
+        run("-TestAudio"),
+      ]);
+      const report = [listOut, audioOut].filter(Boolean).join("\n\n");
+      notify("notice", report.slice(0, 400) || "No output from wake check.");
+      return report || "No output from wake check.";
+    }
     if (op === "quit") return app.quit();
-    if (openingPage || lab || dictation || pending || adapter.state().active)
+    if (openingPage || lab || dictation || wake.pending || adapter.state().active)
       return "Stop the current task first.";
     if (op === "wake") {
-      if (listener) {
-        saveWake("off");
-        halt();
+      if (data === "off" || wake.listener || wake.wakeState === "starting") {
+        wake.saveWake("off");
+        halt({ turnOffWake: true });
         return;
       }
       const cloud = data === "live";
@@ -638,11 +574,11 @@ function start(adapter) {
         speaker.kill();
         speaker = null;
       }
-      saveWake(cloud ? "live" : "local");
+      wake.saveWake(cloud ? "live" : "local");
       enableWake(cloud);
       return;
     }
-    if (listener && op !== "bar") {
+    if (wake.listener && op !== "bar") {
       disableWake();
       notify("sync", "Wake listening paused");
     }
@@ -692,7 +628,7 @@ function start(adapter) {
     if (id === generation && !w.isDestroyed()) await adapter.dispatch(op, text);
   });
   w.once("closed", () => {
-    disableWake();
+    wake.destroy();
     if (speaker) speaker.kill();
     if (dictation) dictation.kill();
     if (lab) lab.kill();
@@ -706,7 +642,7 @@ function start(adapter) {
   w.loadFile(path.join(__dirname, "stella.html"));
   maybeAutoWake();
   const occupied = () =>
-    !!(openingPage || lab || dictation || pending || speaker);
+    !!(openingPage || lab || dictation || wake.pending || speaker);
   return {
     notify,
     show,
