@@ -12,6 +12,11 @@ const { TaskState } = require("./task-state");
 
 const jpeg = "data:image/jpeg;base64,";
 const frameInterval = 1000;
+// Raised from 120/12/5 now that Phase 5 attempt-based loop detection is active.
+const MAX_STEPS_PER_TURN = 300;
+const MAX_BRAIN_ROUNDS = 30;
+const MAX_AUTO_BRAIN = 12;
+const BRAIN_HEARTBEAT_MS = 5000;
 
 function stepKey(s, platform = process.platform, windowName = "") {
   if (!s || ["wait", "label", "box", "line"].includes(s.action)) return null;
@@ -554,6 +559,30 @@ class Gemini {
     this.disconnect();
     this.connect().catch((err) => this.fail(err.message));
   }
+  async callBrain(turn, { goal, context, frame }) {
+    clearInterval(this.brainHeartbeat);
+    const heartbeat = setInterval(() => {
+      if (this.turn === turn && !this.closed) this.deadline(turn);
+    }, BRAIN_HEARTBEAT_MS);
+    heartbeat.unref?.();
+    this.brainHeartbeat = heartbeat;
+    try {
+      const advice = await this.brain({
+        goal,
+        context,
+        frame,
+        taskState: this.taskState.summary(),
+        history: this.taskState.recentLog(12),
+        previousAdvice: [...this.taskState.advice],
+        signal: turn.controller.signal,
+      });
+      if (advice) this.taskState.addAdvice(advice);
+      return advice;
+    } finally {
+      clearInterval(heartbeat);
+      if (this.brainHeartbeat === heartbeat) this.brainHeartbeat = null;
+    }
+  }
   runStateTool(call) {
     if (call.name === "remember") {
       const res = this.taskState.remember(call.args?.key, call.args?.value);
@@ -632,7 +661,7 @@ class Gemini {
     }
     // A call that overlaps a running one, or one past the step limit, is
     // answered as skipped. Closing the session would end hands-free voice.
-    if (turn.pending || turn.rounds + calls.length > 120) {
+    if (turn.pending || turn.rounds + calls.length > MAX_STEPS_PER_TURN) {
       const fresh = calls.filter((c) => typeof c.id === "string" && c.id);
       for (const c of fresh) this.seen.add(c.id);
       const output = turn.pending
@@ -675,7 +704,10 @@ class Gemini {
           throw Error("Invalid Gemini Live tool call.");
         ids.add(c.id);
       }
-      if ((turn.brainRounds || 0) >= 12 || turn.rounds + calls.length > 120) {
+      if (
+        (turn.brainRounds || 0) >= MAX_BRAIN_ROUNDS ||
+        turn.rounds + calls.length > MAX_STEPS_PER_TURN
+      ) {
         for (const id of ids) this.seen.add(id);
         this.deadline(turn);
         for (const message of this.wire.results(
@@ -715,18 +747,19 @@ class Gemini {
           }
           let advice;
           try {
-            advice = await this.brain({
+            advice = await this.callBrain(turn, {
               goal: String(c.args?.goal || turn.heard || "Complete the user request"),
               context: String(c.args?.context || ""),
               frame: this.screen.previous,
-              signal: turn.controller.signal,
             });
           } catch (err) {
-            console.warn("[stella] brain error:", err?.message || err);
-            advice =
-              "Brain unavailable (" +
-              String(err?.message || "error") +
-              "). Inspect the screenshot and continue directly with desktop.";
+            const reason = String(err?.message || "error");
+            console.warn("[stella] brain error:", reason);
+            advice = JSON.stringify({
+              status: "brain_unavailable",
+              reason,
+              next: "Continue directly with desktop actions, inspect the latest screenshot, and use click_id/read_screen/zoom as needed.",
+            });
           }
           if (this.turn !== turn) return;
           results.push({
@@ -1014,7 +1047,7 @@ class Gemini {
       if (
         !single &&
         typeof this.brain === "function" &&
-        (turn.autoBrain || 0) < 5 &&
+        (turn.autoBrain || 0) < MAX_AUTO_BRAIN &&
         (forceBrainForLoop ||
           lastOut.includes(" did not work:") ||
           lastOut.includes("No visible change") ||
@@ -1025,11 +1058,10 @@ class Gemini {
         turn.autoBrain = (turn.autoBrain || 0) + 1;
         try {
           console.warn("[stella] brain auto-escalating after:", lastOut.slice(0, 90));
-          const advice = await this.brain({
+          const advice = await this.callBrain(turn, {
             goal: turn.heard || "Complete the task and fix the failed step",
             context: lastOut,
             frame: this.screen.previous,
-            signal: turn.controller.signal,
           });
           if (this.turn !== turn) return;
           if (advice)
@@ -1037,7 +1069,16 @@ class Gemini {
               "\n[Gemini Brain Guidance]:\n" + advice;
           this.status("Thinking…");
         } catch (err) {
-          console.warn("[stella] brain auto-escalation failed:", err?.message || err);
+          const reason = String(err?.message || "error");
+          console.warn("[stella] brain auto-escalation failed:", reason);
+          if (this.turn !== turn) return;
+          results.at(-1).response.output +=
+            "\n" +
+            JSON.stringify({
+              status: "brain_unavailable",
+              reason,
+              next: "Continue directly with desktop actions using a different strategy.",
+            });
         }
       }
       const hint = this.observe && (await this.observe(this.screen.previous));
@@ -1063,6 +1104,8 @@ class Gemini {
   barge() {
     this.stopAudio?.();
     if (!this.turn) return;
+    clearInterval(this.brainHeartbeat);
+    this.brainHeartbeat = null;
     this.turn.controller.abort();
     this.turn = null;
     clearTimeout(this.timer);
@@ -1085,6 +1128,8 @@ class Gemini {
     this.inputRun = 0;
     this.quietBlocks = null;
     clearTimeout(this.timeout);
+    clearInterval(this.brainHeartbeat);
+    this.brainHeartbeat = null;
     if (!keepDeadline) clearTimeout(this.timer);
     this.screen?.close();
     this.screen = null;
