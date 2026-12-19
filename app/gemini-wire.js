@@ -2,6 +2,12 @@
 // Google's endpoint and the OpenRouter bearer token on OpenRouter's endpoint.
 const { tool } = require("./commands");
 const { brainTool } = require("./brain");
+const {
+  rememberTool,
+  taskStateTool,
+  rememberDefinition,
+  taskStateDefinition,
+} = require("./task-state");
 const { instructions } = require("./realtime");
 
 function prompt(preferences, hasBrain = false) {
@@ -57,6 +63,8 @@ function google(key, model, preferences, { hasBrain = false } = {}) {
                 behavior: "NON_BLOCKING",
               },
               ...(hasBrain ? [brainTool()] : []),
+              rememberTool(),
+              taskStateTool(),
             ],
           },
         ],
@@ -88,7 +96,7 @@ function google(key, model, preferences, { hasBrain = false } = {}) {
     ],
     results: (calls, data, finished = false) => {
       if (finished) for (const call of calls) call.scheduling = "SILENT";
-      else
+      else if (data)
         calls.at(-1).parts = [{ inlineData: { mimeType: "image/jpeg", data } }];
       return [{ toolResponse: { functionResponses: calls } }];
     },
@@ -137,7 +145,7 @@ function router(key, model, preferences) {
         type: "realtime",
         output_modalities: ["audio"],
         instructions: prompt(preferences),
-        tools: [tool],
+        tools: [tool, rememberDefinition, taskStateDefinition],
         audio: {
           input: {
             format: { type: "audio/pcm", rate: 24000 },

@@ -8,6 +8,7 @@ const { google, router } = require("./gemini-wire");
 const { liveModels } = require("./providers");
 const { operations: windowOps } = require("./window-control");
 const { missedClick } = require("./controls/guard");
+const { TaskState } = require("./task-state");
 
 const jpeg = "data:image/jpeg;base64,";
 const frameInterval = 1000;
@@ -160,6 +161,8 @@ class Gemini {
     );
     this.rate = this.wire.rate;
     this.seen = new Set();
+    this.taskState = new TaskState();
+    this.stoppedForSteps = false;
   }
   async voiceReady() {
     await this.connect();
@@ -374,6 +377,14 @@ class Gemini {
   }
   async ask(text) {
     if (this.closed) return;
+    const isContinue =
+      this.stoppedForSteps || /^\s*continue\b/i.test(String(text || ""));
+    this.stoppedForSteps = false;
+    if (isContinue) {
+      this.taskState.setGoal(this.taskState.goal || text);
+    } else {
+      this.taskState.reset(text, { keepFacts: false });
+    }
     const turn = this.begin();
     turn.preparing = true;
     await this.connect();
@@ -393,10 +404,11 @@ class Gemini {
       if (this.turn !== turn) return;
       if (marked?.startsWith(jpeg)) imageData = marked.slice(jpeg.length);
     }
-    for (const message of this.wire.text(
-      hint ? hint + "\n" + text : text,
-      imageData,
-    ))
+    const stateBlock = this.taskState.hasTrackedState()
+      ? "[Task state]\n" + this.taskState.summary()
+      : "";
+    const messageText = [stateBlock, hint, text].filter(Boolean).join("\n");
+    for (const message of this.wire.text(messageText, imageData))
       this.send(message);
   }
   // Only constrain the next tool call. A transcript never triggers input by itself.
@@ -532,10 +544,82 @@ class Gemini {
     this.disconnect();
     this.connect().catch((err) => this.fail(err.message));
   }
+  runStateTool(call) {
+    if (call.name === "remember") {
+      const res = this.taskState.remember(call.args?.key, call.args?.value);
+      return res.saved
+        ? `Saved ${res.key}: ${res.value}`
+        : `Not saved: ${res.reason}`;
+    }
+    if (call.name === "task_state") {
+      const args = call.args || {};
+      if (args.action === "set_plan") {
+        const phases = this.taskState.setPlan(args.phases);
+        return `Plan saved (${phases.length} phases).`;
+      }
+      if (args.action === "update_phase") {
+        const phase = this.taskState.updatePhase({
+          index: args.phase_index,
+          title: args.title,
+          status: args.status,
+          note: args.note,
+        });
+        return phase
+          ? `Phase updated: ${phase.title} [${phase.status}].`
+          : "Phase not found. Use phase_index (1-based) or a phase title.";
+      }
+      return "Current task state:";
+    }
+    return "";
+  }
   async execute(turn, calls) {
     if (calls.every((c) => this.seen.has(c.id))) return;
     const single = !!(turn.builtin || turn.target);
     if (single && turn.pending) return;
+    const stateOnly =
+      !single &&
+      calls.length > 0 &&
+      calls.every((c) => c?.name === "remember" || c?.name === "task_state");
+    if (stateOnly && !turn.pending) {
+      const results = [];
+      for (const c of calls) {
+        if (typeof c.id !== "string" || !c.id || this.seen.has(c.id))
+          throw Error("Invalid Gemini Live tool call.");
+        this.seen.add(c.id);
+        const msg = this.runStateTool(c);
+        results.push({
+          id: c.id,
+          name: c.name,
+          response: { output: msg },
+        });
+      }
+      const summary = this.taskState.summary();
+      if (summary)
+        results.at(-1).response.output += "\n[Task state]\n" + summary;
+      turn.toolTurn = this.direct;
+      this.deadline(turn);
+      for (const message of this.wire.results(results, null, false))
+        this.send(message);
+      return;
+    }
+    // Split out any remember/task_state calls bundled alongside desktop/plan_task.
+    const bundledState = [];
+    if (!single && !turn.pending) {
+      calls = calls.filter((c) => {
+        if (c?.name === "remember" || c?.name === "task_state") {
+          if (typeof c.id !== "string" || !c.id || this.seen.has(c.id))
+            throw Error("Invalid Gemini Live tool call.");
+          this.seen.add(c.id);
+          bundledState.push({
+            id: c.id,
+            name: c.name,
+            response: { output: this.runStateTool(c) },
+          });
+          return false;
+        }
+        return true;
+      });
+    }
     // A call that overlaps a running one, or one past the step limit, is
     // answered as skipped. Closing the session would end hands-free voice.
     if (turn.pending || turn.rounds + calls.length > 120) {
@@ -559,6 +643,7 @@ class Gemini {
       this.turn = null;
       turn.controller.abort();
       clearTimeout(this.timer);
+      this.stoppedForSteps = true;
       this.done("Stopped after many steps. Say continue to go on.");
       this.renewIfIdle();
       return;
@@ -750,7 +835,7 @@ class Gemini {
     turn.toolTurn = this.direct;
     turn.rounds += calls.length;
     for (const id of ids) this.seen.add(id);
-    const results = [];
+    const results = [...bundledState];
     try {
       // Live audio has no initial text turn. Keep the first lookup local.
       if (!turn.observed && this.observe) {
@@ -892,6 +977,9 @@ class Gemini {
       const hint = this.observe && (await this.observe(this.screen.previous));
       if (this.turn !== turn) return;
       if (hint) results.at(-1).response.output += "\n" + hint;
+      if (this.taskState.hasTrackedState())
+        results.at(-1).response.output +=
+          "\n[Task state]\n" + this.taskState.summary();
       let imageData = data;
       if (data && this.annotate && this.screen.previous?.startsWith(jpeg)) {
         const marked = await this.annotate(this.screen.previous);
