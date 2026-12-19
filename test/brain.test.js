@@ -42,11 +42,19 @@ test("loadDotEnv skips empty placeholders, preserves existing env, and takeProvi
   }
 });
 
-test("Brain sends high-reasoning Gemini request with screenshot and falls back on 429/503/404", async () => {
+test("Brain sends reasoning request with screenshot and falls back on 429/503/404", async () => {
   const seen = [];
+  let clock = 1000;
+  const sleeps = [];
   const brain = new Brain("AIzaTestBrainKey", {
     model: "gemini-4-neon",
-    effort: "high",
+    effort: "medium",
+    now: () => clock,
+    jitter: () => 0,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      clock += ms;
+    },
     request: async (url, init) => {
       const body = JSON.parse(init.body);
       seen.push({ url, model: body.model, effort: body.reasoning_effort });
@@ -67,16 +75,79 @@ test("Brain sends high-reasoning Gemini request with screenshot and falls back o
     hints: '[["button","Run",700,200]]',
   });
   assert.match(plan, /Click editor/);
-  assert.equal(seen.length, 3);
+  // neon (429), hydrogen (503), hydrogen (503 retry), flash (200)
+  assert.equal(seen.length, 4);
+  assert.deepEqual(sleeps, [800]);
   assert.equal(seen[0].model, "gemini-4-neon");
-  assert.equal(seen[0].effort, "high");
+  assert.equal(seen[0].effort, "medium");
   assert.equal(seen[1].model, "gemini-4-hydrogen");
-  assert.equal(seen[2].model, "gemini-3.8-flash");
+  assert.equal(seen[2].model, "gemini-4-hydrogen");
+  assert.equal(seen[3].model, "gemini-3.8-flash");
 
   // Cached fallback is reused directly on next call.
   await brain.think({ goal: "Next step" });
-  assert.equal(seen.length, 4);
-  assert.equal(seen[3].model, "gemini-3.8-flash");
+  assert.equal(seen.length, 5);
+  assert.equal(seen[4].model, "gemini-3.8-flash");
+});
+
+test("Brain circuit breaker honors Retry-After, blocks zero-fetch when all blocked, and recovers", async () => {
+  const { parseRetryAfter, DEFAULT_EFFORT, RATE_LIMIT_MAX_MS } = require("../app/brain");
+  assert.equal(DEFAULT_EFFORT, "medium");
+  assert.equal(parseRetryAfter("90", 0), 90_000);
+  const futureDate = new Date(10_000 + 45_000).toUTCString();
+  assert.equal(parseRetryAfter(futureDate, 10_000), 45_000);
+  assert.equal(parseRetryAfter("invalid", 0), null);
+
+  let clock = 0;
+  let fetches = 0;
+  const statuses = [];
+  const brain = new Brain("AIzaTestBrainKey", {
+    model: "gemini-4-hydrogen",
+    now: () => clock,
+    jitter: () => 0,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+    onStatus: (s) => statuses.push(s),
+    request: async (_url, init) => {
+      fetches++;
+      const body = JSON.parse(init.body);
+      if (clock < 120_000) {
+        if (body.model === "gemini-4-hydrogen") {
+          return new Response("limited", {
+            status: 429,
+            headers: { "Retry-After": "90" },
+          });
+        }
+        return new Response("busy", { status: 503 });
+      }
+      return Response.json({
+        choices: [{ message: { content: "Recovered plan" } }],
+      });
+    },
+  });
+
+  // First call: hydrogen 429 (blocked 90s), flash 503 x2 (blocked 20s) -> returns structured blocked result.
+  const first = await brain.think({ goal: "Do task" });
+  assert.equal(first.status, "brain_unavailable");
+  assert.equal(first.reason, "rate_limited");
+  assert.equal(fetches, 3);
+  assert.match(first.message, /rate limited/i);
+  assert.ok(statuses.includes("Brain busy, continuing without it"));
+
+  // Second call during block window: ZERO network calls!
+  clock += 5_000;
+  const second = await brain.think({ goal: "Do task again" });
+  assert.equal(second.status, "brain_unavailable");
+  assert.equal(second.reason, "rate_limited");
+  assert.equal(fetches, 3);
+
+  // After 20s, flash recovers first (hydrogen still blocked until 90s).
+  clock = 125_000;
+  const recovered = await brain.think({ goal: "Try after recovery" });
+  assert.equal(recovered, "Recovered plan");
+  assert.equal(fetches, 4);
+  assert.ok(RATE_LIMIT_MAX_MS === 5 * 60_000);
 });
 
 test("Gemini Live exposes plan_task when Brain is active and auto-escalates failed actions", async () => {

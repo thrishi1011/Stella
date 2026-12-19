@@ -43,7 +43,12 @@ const { LocalCommands, folders, programs, validate } = require("./commands");
 const { windowsApps, openWindowsApp } = require("./windows-apps");
 const { openWebsite, openAnyApp, appMatchesFront } = require("./launcher");
 const { loadDotEnv } = require("./env");
-const { Brain } = require("./brain");
+const {
+  Brain,
+  DEFAULT_EFFORT,
+  BRAIN_MAX_EDGE,
+  BRAIN_JPEG_QUALITY,
+} = require("./brain");
 const Live = require("./realtime");
 const { Gemini } = require("./gemini");
 const LocalVision = require("./local-vision");
@@ -1366,6 +1371,7 @@ const steps = {
   "Thinking…": "Thinking",
   "Thinking locally…": "Thinking",
   "Thinking deeply…": "Planning with Gemini Brain",
+  "Brain busy, continuing without it": "Brain busy, continuing without it",
   "Checking…": "Checking the result",
   "Connecting to ChatGPT…": "Connecting to ChatGPT",
 };
@@ -2215,11 +2221,35 @@ function connect(voiceSession = false) {
     brainApiKey &&
     new Brain(brainApiKey, {
       model: providerEnv.GEMINI_BRAIN_MODEL || "gemini-4-hydrogen",
-      effort: providerEnv.GEMINI_BRAIN_EFFORT || "high",
+      effort: providerEnv.GEMINI_BRAIN_EFFORT || DEFAULT_EFFORT,
       onStatus: (text) => {
         if (busy || voice) status(text);
+        hub?.notify?.("brain", text);
       },
     });
+  function shrinkForBrain(frame) {
+    if (!frame || typeof frame !== "string" || !frame.startsWith("data:image/"))
+      return frame;
+    try {
+      let img = nativeImage?.createFromDataURL?.(frame);
+      if (!img) return frame;
+      const { width, height } = img.getSize();
+      if (!width || !height) return frame;
+      if (Math.max(width, height) > BRAIN_MAX_EDGE) {
+        img = img.resize(
+          width >= height
+            ? { width: BRAIN_MAX_EDGE }
+            : { height: BRAIN_MAX_EDGE },
+        );
+      }
+      return (
+        "data:image/jpeg;base64," +
+        img.toJPEG(BRAIN_JPEG_QUALITY).toString("base64")
+      );
+    } catch {
+      return frame;
+    }
+  }
   return (live = new Client(key, {
     prepare,
     front: frontApp,
@@ -2241,7 +2271,11 @@ function connect(voiceSession = false) {
                   .catch(() => "")
               : "";
             try {
-              return await brainClient.think({ ...req, hints });
+              return await brainClient.think({
+                ...req,
+                frame: shrinkForBrain(req.frame),
+                hints,
+              });
             } finally {
               live?.typingPause?.(Math.round(performance.now() - started));
             }

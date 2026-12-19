@@ -577,6 +577,10 @@ class Gemini {
         previousAdvice: [...this.taskState.advice],
         signal: turn.controller.signal,
       });
+      if (advice && typeof advice === "object" && advice.status === "brain_unavailable") {
+        this.status("Brain busy, continuing without it");
+        return advice.message || JSON.stringify(advice);
+      }
       if (advice) this.taskState.addAdvice(advice);
       return advice;
     } finally {
