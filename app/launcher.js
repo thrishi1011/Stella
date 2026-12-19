@@ -412,10 +412,42 @@ async function openAnyApp(
   throw Error("Could not open " + query + ".");
 }
 
+const FRONT_ALIASES = {
+  settings: ["systemsettings", "applicationframehost", "settings"],
+  chrome: ["chrome", "google chrome"],
+  edge: ["msedge", "microsoft edge"],
+  brave: ["brave", "brave browser"],
+  firefox: ["firefox", "mozilla firefox"],
+  explorer: ["explorer", "file explorer"],
+  files: ["explorer", "file explorer"],
+  notepad: ["notepad"],
+  notes: ["notepad", "notes"],
+  calculator: ["calculatorapp", "calc", "calculator"],
+  calc: ["calculatorapp", "calc", "calculator"],
+  terminal: ["windowsterminal", "wt", "windows terminal", "powershell", "cmd"],
+  vscode: ["code", "visual studio code"],
+  word: ["winword", "word"],
+  excel: ["excel"],
+  powerpoint: ["powerpnt", "powerpoint"],
+};
+
+function appMatchesFront(query, front) {
+  if (!query || !front) return false;
+  const q = String(query).trim().toLowerCase().replace(/\.exe$/i, "");
+  if (!q) return false;
+  const id = String(front.id || "").toLowerCase().replace(/\.exe$/i, "");
+  const name = String(front.name || "").toLowerCase();
+  const hay = [id, name].filter(Boolean);
+  if (hay.some((h) => h === q || h.includes(q))) return true;
+  const aliases = FRONT_ALIASES[q] || [];
+  return aliases.some((a) => hay.some((h) => h === a || h.includes(a)));
+}
+
 module.exports = {
   parseWebsite,
   openWebsite,
   normalizeAppQuery,
+  appMatchesFront,
   matchApp,
   discoverShortcutsSync,
   discoverStartApps,

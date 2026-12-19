@@ -16,6 +16,7 @@ const frameInterval = 1000;
 const MAX_STEPS_PER_TURN = 300;
 const MAX_BRAIN_ROUNDS = 30;
 const MAX_AUTO_BRAIN = 12;
+const AUTO_BRAIN_MIN_GAP_MS = 15000;
 const BRAIN_HEARTBEAT_MS = 5000;
 
 function stepKey(s, platform = process.platform, windowName = "") {
@@ -925,7 +926,11 @@ class Gemini {
           for (const s of input) {
             const k = stepKey(s, process.platform, activeWindow);
             if (!k) continue;
-            const entry = turn.attempts.get(k) || { total: 0, failed: 0 };
+            const entry = turn.attempts.get(k) || {
+              total: 0,
+              failed: 0,
+              consecutiveFailed: 0,
+            };
             entry.total += 1;
             turn.attempts.set(k, entry);
           }
@@ -964,12 +969,19 @@ class Gemini {
           for (const s of input) {
             const k = stepKey(s, process.platform, activeWindow);
             if (k) {
+              const entry = turn.attempts.get(k) || {
+                total: 1,
+                failed: 0,
+                consecutiveFailed: 0,
+              };
               if (failed || noChange) {
-                const entry = turn.attempts.get(k) || { total: 1, failed: 0 };
                 entry.failed += 1;
+                entry.consecutiveFailed = (entry.consecutiveFailed || 0) + 1;
                 turn.attempts.set(k, entry);
                 this.taskState.recordFailure(k);
               } else {
+                entry.consecutiveFailed = 0;
+                turn.attempts.set(k, entry);
                 turn.history.set(k, (turn.history.get(k) || 0) + 1);
               }
             }
@@ -1044,18 +1056,26 @@ class Gemini {
       const data = await this.screen.update(this.direct, true);
       if (this.turn !== turn) return;
       const lastOut = String(results.at(-1)?.response?.output || "");
+      const hasRepeatedFailure = loopKeys.some(
+        (k) => (turn.attempts.get(k)?.consecutiveFailed || 0) >= 2,
+      );
+      const minGap =
+        typeof this.autoBrainGapMs === "number"
+          ? this.autoBrainGapMs
+          : AUTO_BRAIN_MIN_GAP_MS;
+      const nowMs = Date.now();
+      const gapOk =
+        !turn.lastAutoBrainAt || nowMs - turn.lastAutoBrainAt >= minGap;
       if (
         !single &&
         typeof this.brain === "function" &&
         (turn.autoBrain || 0) < MAX_AUTO_BRAIN &&
-        (forceBrainForLoop ||
-          lastOut.includes(" did not work:") ||
-          lastOut.includes("No visible change") ||
-          lastOut.includes(missedClick) ||
-          lastOut.includes(" not visible.") ||
-          lastOut.includes("Remaining actions were skipped"))
+        gapOk &&
+        !lastOut.includes("Focused") &&
+        (forceBrainForLoop || hasRepeatedFailure)
       ) {
         turn.autoBrain = (turn.autoBrain || 0) + 1;
+        turn.lastAutoBrainAt = nowMs;
         try {
           console.warn("[stella] brain auto-escalating after:", lastOut.slice(0, 90));
           const advice = await this.callBrain(turn, {

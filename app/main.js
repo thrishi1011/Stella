@@ -41,7 +41,7 @@ const {
 } = require("./languages");
 const { LocalCommands, folders, programs, validate } = require("./commands");
 const { windowsApps, openWindowsApp } = require("./windows-apps");
-const { openWebsite, openAnyApp } = require("./launcher");
+const { openWebsite, openAnyApp, appMatchesFront } = require("./launcher");
 const { loadDotEnv } = require("./env");
 const { Brain } = require("./brain");
 const Live = require("./realtime");
@@ -1581,11 +1581,16 @@ async function execute(steps, localOnly, resolveStep) {
       approved = !!before.reviewed;
       // The guard looked again and found the named control somewhere else.
       if (before.step) s = before.step;
-      const verify = async () => {
+      const verify = async (options) => {
         if (localOnly) return;
         if (token !== epoch) throw Error("Cancelled");
         const verifyStart = performance.now();
-        const feedback = await guard.after(s, index < steps.length - 1, check);
+        const feedback = await guard.after(
+          s,
+          index < steps.length - 1,
+          check,
+          options,
+        );
         if (token === epoch)
           live?.typingPause?.(Math.round(performance.now() - verifyStart));
         if (feedback) result = [result, feedback].filter(Boolean).join(" ");
@@ -1820,7 +1825,17 @@ async function execute(steps, localOnly, resolveStep) {
             }
           } else await delay(450);
         }
-        await verify();
+        const focusMatched =
+          (a === "open" || a === "open_app") &&
+          appMatchesFront(s.text, frontApp()) &&
+          (/^Focused\b/i.test(result) ||
+            (beforeActive && driver.active?.() === beforeActive));
+        if (focusMatched) {
+          result = /^Focused\b/i.test(result)
+            ? `${result}. It is already in front.`
+            : `Focused ${s.text}. It is already in front.`;
+        }
+        await verify({ focused: focusMatched });
         if (guard.unverified || index < steps.length - 1) {
           inspectNext();
           break;

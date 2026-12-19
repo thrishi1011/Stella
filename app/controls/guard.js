@@ -575,7 +575,7 @@ class Guard {
     signal.throwIfAborted();
     if (!this.patchMatches(frame, now, step)) stale(reviewed);
   }
-  async after(step, more, check) {
+  async after(step, more, check, { focused = false } = {}) {
     if (!mutates(step)) return "";
     // Any other input can send the words or open another conversation.
     if (!["type", "scroll"].includes(step.action)) this.typed = null;
@@ -600,12 +600,21 @@ class Guard {
       same: unchanged,
       baseline: observation.frame,
       ...limits,
+      ...(focused ? { maxMs: Math.min(limits.maxMs, 600) } : {}),
       signal,
       check,
       delay: this.delay,
     });
     const frame = settled.frame;
     const same = unchanged(observation.frame, frame);
+    if (focused && same) {
+      this.unverified = false;
+      this.unverifiedClick = false;
+      this.retry = null;
+      this.cached = { frame, at: performance.now() };
+      this.observation = { frame, map: null };
+      return "";
+    }
     this.unverified = same;
     this.unverifiedClick = same && local;
     this.retry = this.unverified ? this.attempt : null;

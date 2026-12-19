@@ -152,9 +152,18 @@ test("Gemini Live exposes plan_task when Brain is active and auto-escalates fail
     /Click Run at 720, 210/,
   );
 
-  // Automatic brain escalation on failed desktop step
+  // First failed desktop step must NOT auto-escalate Brain (conservative escalation).
   await bot.receive({
     calls: [{ id: "d1", name: "desktop", args: { steps: [{ action: "click", x: 500, y: 500 }] } }],
+  });
+  assert.equal(brainCalls.length, 1);
+
+  // Interleave with wait so consecutive duplicate check lets the 2nd failure execute.
+  await bot.receive({
+    calls: [{ id: "w1", name: "desktop", args: { steps: [{ action: "wait" }] } }],
+  });
+  await bot.receive({
+    calls: [{ id: "d2", name: "desktop", args: { steps: [{ action: "click", x: 500, y: 500 }] } }],
   });
   assert.equal(brainCalls.length, 2);
   const toolOut = sent.at(-1).toolResponse.functionResponses[0].response.output;
