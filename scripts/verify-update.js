@@ -1,4 +1,4 @@
-// Check the exact manifest consumed by Jiwa before uploading a build.
+// Check the exact manifest consumed by Stella before uploading a build.
 const fs = require("node:fs");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
@@ -10,7 +10,7 @@ const [, , platform, arch] = process.argv;
 assert.ok(["win32", "darwin"].includes(platform));
 const mac = platform === "darwin";
 const file =
-  "Jiwa-" +
+  "Stella-" +
   version +
   (mac ? "-mac-" + arch + ".zip" : "-win-" + arch + "-Setup.exe");
 const manifest = mac ? "latest-mac.yml" : "latest.yml";

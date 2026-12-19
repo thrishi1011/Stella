@@ -7,7 +7,7 @@ const wait = require("node:timers/promises").setTimeout;
 app.setPath(
   "userData",
   require("node:fs").mkdtempSync(
-    require("node:path").join(require("node:os").tmpdir(), "jiwa-native-"),
+    require("node:path").join(require("node:os").tmpdir(), "stella-native-"),
   ),
 );
 setTimeout(() => app.exit(1), 10000).unref();
@@ -37,7 +37,7 @@ app
     await win.loadURL(
       "data:text/html;charset=utf-8," +
         encodeURIComponent(
-          '<style>body{background:#101b31;color:white;font:17px Segoe UI;text-align:center;padding:20px}input{position:fixed;inset:30% 8%;width:84%;height:40%;text-align:center;font-size:26px}</style>Jiwa • Temporary input test<input id="probe" readonly>',
+          '<style>body{background:#101b31;color:white;font:17px Segoe UI;text-align:center;padding:20px}input{position:fixed;inset:30% 8%;width:84%;height:40%;text-align:center;font-size:26px}</style>Stella • Temporary input test<input id="probe" readonly>',
         ),
     );
     await win.webContents.executeJavaScript(
@@ -80,13 +80,13 @@ app
       );
       safe();
       assert(onPoint());
-      driver.type("JIWA42");
+      driver.type("STELLA42");
       await wait(150);
       assert.equal(
         await win.webContents.executeJavaScript(
           "document.getElementById('probe').value",
         ),
-        "JIWA42",
+        "STELLA42",
       );
       console.log(
         "Native move, click, focus and Unicode input passed on own temporary test field.",

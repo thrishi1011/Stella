@@ -4,7 +4,7 @@ const fs = require("node:fs"),
   path = require("node:path"),
   os = require("node:os");
 const assert = require("node:assert/strict");
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "jiwa-window-test-"));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "stella-window-test-"));
 app.setPath("userData", tmp);
 app.on("window-all-closed", () => {});
 setTimeout(() => app.exit(2), 18000).unref();
@@ -14,11 +14,11 @@ app
     const w = new BrowserWindow({
       width: 650,
       height: 450,
-      title: "Jiwa test window",
+      title: "Stella test window",
       webPreferences: { sandbox: true },
     });
     await w.loadURL(
-      "data:text/html,<title>Jiwa window test</title><h1>Test attachment</h1><input type=file>",
+      "data:text/html,<title>Stella window test</title><h1>Test attachment</h1><input type=file>",
     );
     const lib = require("koffi").load("user32.dll");
     const owner = lib.func(
@@ -64,7 +64,7 @@ app
     const selected = dialog.showOpenDialog(w, {
       defaultPath: tmp,
       properties: ["openFile"],
-      title: "Jiwa test picker",
+      title: "Stella test picker",
     });
     await wait(1600);
     await windowsChooser()(file, signal);

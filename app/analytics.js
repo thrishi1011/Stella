@@ -1,6 +1,6 @@
 const { randomUUID } = require("node:crypto");
 const id = "G-HTC2XB1M3Q";
-const origin = "https://jiwa.invalid/";
+const origin = "https://stella.invalid/";
 const tag = "https://www.googletagmanager.com/gtag/js?id=" + id;
 const events = new Set([
   "desktop_open",
@@ -51,7 +51,7 @@ function allowed(url) {
 // The tag's entire document is static. No preload, app DOM, filesystem or user text.
 function page() {
   return new Response(
-    '<!doctype html><title>Jiwa Desktop</title><script async src="' +
+    '<!doctype html><title>Stella Desktop</title><script async src="' +
       tag +
       '"></script>',
     {
@@ -67,7 +67,7 @@ function page() {
 function createTransport(key, intercept) {
   const { session, BrowserWindow } = require("electron");
   const ses = session.fromPartition(
-    (intercept ? "test-" : "persist:jiwa-metrics-") + key,
+    (intercept ? "test-" : "persist:stella-metrics-") + key,
     { cache: false },
   );
   ses.setPermissionRequestHandler((_wc, _p, cb) => cb(false));

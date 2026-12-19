@@ -53,7 +53,7 @@ function findUpdate(releases, current, platform, arch) {
       ],
     }[platform];
     if (!target) continue;
-    const prefix = "Jiwa-" + version + "-";
+    const prefix = "Stella-" + version + "-";
     const file = prefix + target[0];
     const manual =
       platform === "linux"
@@ -193,7 +193,7 @@ class Updates {
     const response = await this.request(catalog, {
       headers: {
         Accept: "application/vnd.github+json",
-        "User-Agent": "Jiwa-update-check",
+        "User-Agent": "Stella-update-check",
       },
       redirect: "error",
       signal: AbortSignal.timeout(12000),

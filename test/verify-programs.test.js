@@ -45,7 +45,7 @@ for (const [platform, key] of [
     assert.throws(check, /does not match its checksum/);
   });
   test(`${key} copies nothing else from the build folders`, () => {
-    // Jiwa releases ship without the bundled servers. Any that come back
+    // Stella releases ship without the bundled servers. Any that come back
     // must still copy only their own files.
     for (const { to, filter } of build[key].extraResources ?? [])
       assert.deepEqual([...filter].sort(), [...folders[to]].sort());

@@ -1,4 +1,4 @@
-// Run with node scripts/start.js scripts/jiwa-review-smoke.js
+// Run with node scripts/start.js scripts/stella-review-smoke.js
 const { app, ipcMain } = require("electron");
 const assert = require("node:assert/strict");
 const { approve, reviewing } = require("../app/controls/review");

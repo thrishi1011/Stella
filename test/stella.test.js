@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { search, translateCommand } = require("../app/jiwa-commands");
+const { search, translateCommand } = require("../app/stella-commands");
 const { local } = require("../app/commands");
 test("Google Chrome commands avoid web search", () => {
   for (const command of ["Google Chrome band kar de", "Google Chrome kholo"])

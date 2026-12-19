@@ -72,8 +72,8 @@ module.exports = async ({
       );
     return;
   }
-  // Jiwa ships without the bundled whisper and llama servers: voice goes
-  // straight to the live AI, and Windows speech handles Hey Jiwa.
+  // Stella ships without the bundled whisper and llama servers: voice goes
+  // straight to the live AI, and Windows speech handles Hey Stella.
   const name = "koffi-" + electronPlatformName + "-" + cpu;
   if (
     !existsSync(

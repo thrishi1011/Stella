@@ -127,7 +127,7 @@ const { language, translate } = require("./i18n");
 let locale = "en";
 const tr = (text, values) =>
   translate(locale, text, values).replaceAll("Opensky", "Stella");
-const jiwa = require("./jiwa");
+const stella = require("./stella");
 let hub;
 let visibility;
 const provider = () =>
@@ -399,7 +399,7 @@ const guard = new Guard({
   reviewMode,
   patchMatches: comparePatch,
 });
-// Jiwa is hands-free unless someone chose to review actions in Settings.
+// Stella is hands-free unless someone chose to review actions in Settings.
 function reviewMode() {
   return config.reviewMode || "never";
 }
@@ -1096,7 +1096,7 @@ function stop(message = "") {
   const listened = voice;
   voice = busy = false;
   awaitingMic = false;
-  // The dashboard plays the closing chime and listens for Hey Jiwa again.
+  // The dashboard plays the closing chime and listens for Hey Stella again.
   if (listened) hub?.notify("ended", "Voice session ended");
   visibility?.restore();
   presence?.setToolTip("Stella");
@@ -1273,7 +1273,7 @@ async function openProgram(name) {
   if (process.platform === "win32" && focusWindow(name)) return;
   if (process.platform === "win32" && name === "chrome") {
     await new Promise((ok, fail) => {
-      const child = require("node:child_process").spawn(jiwa.chrome(), [], {
+      const child = require("node:child_process").spawn(stella.chrome(), [], {
         detached: true,
         stdio: "ignore",
       });
@@ -2022,7 +2022,7 @@ async function recoverChange(
   if (!error?.changed) {
     if (!handsFree || stoppedByPerson(error)) return null;
     const msg = String(error?.message || "");
-    if (!benignRetry.test(msg)) console.warn("[jiwa] step error:", msg);
+    if (!benignRetry.test(msg)) console.warn("[stella] step error:", msg);
     hub?.notify(
       "step",
       benignRetry.test(msg)
@@ -2222,7 +2222,7 @@ function connect(voiceSession = false) {
           throw error;
         guard.cached = null;
         const msg = String(error?.message || "");
-        if (!benignRetry.test(msg)) console.warn("[jiwa] act error:", msg);
+        if (!benignRetry.test(msg)) console.warn("[stella] act error:", msg);
         hub?.notify(
           "step",
           benignRetry.test(msg)
@@ -2601,7 +2601,7 @@ async function run(input) {
   acted = false;
   changedStreak = 0;
   const command = numberCommand(
-    jiwa.translateCommand(input),
+    stella.translateCommand(input),
     numbers.active,
     config.language,
   );
@@ -2927,7 +2927,7 @@ else
       barReady = true;
       if (startedAtLogin && waylandOnly) return;
       if (!waylandOnly) {
-        hub = jiwa.start({
+        hub = stella.start({
           hidden: true,
           taskSetting: async (op, value, win) => {
             if (op === "routine" && typeof value === "boolean")

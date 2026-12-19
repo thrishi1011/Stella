@@ -4,7 +4,7 @@ const fs = require("node:fs"),
   assert = require("node:assert/strict");
 const delay = require("node:timers/promises").setTimeout;
 const dir = fs.mkdtempSync(
-  path.join(require("node:os").tmpdir(), "jiwa-check-"),
+  path.join(require("node:os").tmpdir(), "stella-check-"),
 );
 app.setPath("userData", dir);
 for (const k of Object.keys(process.env))
@@ -34,9 +34,9 @@ cp.spawn = (file, args, ...rest) => {
   }
   return spawn(file, args, ...rest);
 };
-const jiwa = require("../app/jiwa"),
-  start = jiwa.start;
-jiwa.start = (adapter) =>
+const stella = require("../app/stella"),
+  start = stella.start;
+stella.start = (adapter) =>
   start({
     ...adapter,
     dispatch: (op, text) => {
@@ -61,7 +61,7 @@ async function until(fn) {
   throw Error("Timed out " + fn);
 }
 (async () => {
-  const hub = await until(() => find("jiwa.html"));
+  const hub = await until(() => find("stella.html"));
   const js = (s) => hub.webContents.executeJavaScript(s);
   await until(() => js("document.getElementById('feed')?.children.length"));
   await js("document.querySelector('[data-start]').click()");
@@ -75,7 +75,7 @@ async function until(fn) {
       theme === "dark",
     );
     fs.writeFileSync(
-      "Jiwa-" + theme + ".png",
+      "Stella-" + theme + ".png",
       (await hub.webContents.capturePage()).toPNG(),
     );
   }
@@ -100,13 +100,13 @@ async function until(fn) {
   await delay(350);
   console.log(await js("document.body.innerText.slice(-510)"));
   fs.writeFileSync(
-    "Jiwa.png",
+    "Stella.png",
     (await hub.webContents.capturePage()).toPNG(),
   );
   const bar = find("bar.html");
   const native = require("../app/native");
   assert.equal(typeof native.active, "function");
-  await js("pilot.send('send','label Jiwa test')");
+  await js("pilot.send('send','label Stella test')");
   await delay(550);
   assert(
     await js(
@@ -159,7 +159,7 @@ async function until(fn) {
       calls.push(req.url);
       res.setHeader("Content-Type", "application/json");
       if (req.url === "/v1/models")
-        return res.end(JSON.stringify({ data: [{ id: "jiwa-vision-test" }] }));
+        return res.end(JSON.stringify({ data: [{ id: "stella-vision-test" }] }));
       assert.equal(req.url, "/v1/chat/completions");
       const data = JSON.parse(Buffer.concat(chunks).toString());
       assert.equal(
@@ -180,7 +180,7 @@ async function until(fn) {
  [...document.querySelectorAll('button')].find(b=>b.innerText.trim()==='Connect').click();
  })()`);
   await until(() =>
-    view("document.body.innerText.includes('jiwa-vision-test')"),
+    view("document.body.innerText.includes('stella-vision-test')"),
   );
   assert.deepEqual(calls, ["/v1/models", "/v1/chat/completions"]);
   await view(
@@ -193,6 +193,6 @@ async function until(fn) {
   console.log(
     "Local endpoint discovery, synthetic image probe and selection passed",
   );
-  console.log("Jiwa DESKTOP PASS");
+  console.log("Stella DESKTOP PASS");
   app.exit(0);
 })().catch(fail);

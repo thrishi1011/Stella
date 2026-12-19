@@ -33,11 +33,11 @@ test("parseWebsite normalizes http/https and bare domains while blocking unsafe 
 
 test("openWebsite forwards validated URLs and launches a requested browser directly", async () => {
   const opened = [];
-  const result = await openWebsite("github.com/AryaBandhu/jiwa", async (u) =>
+  const result = await openWebsite("github.com/thrishi1011/Stella", async (u) =>
     opened.push(u),
   );
-  assert.equal(result, "https://github.com/AryaBandhu/jiwa");
-  assert.deepEqual(opened, ["https://github.com/AryaBandhu/jiwa"]);
+  assert.equal(result, "https://github.com/thrishi1011/Stella");
+  assert.deepEqual(opened, ["https://github.com/thrishi1011/Stella"]);
 
   const launched = [];
   const braveResult = await openWebsite("youtube.com", async () => assert.fail(), {

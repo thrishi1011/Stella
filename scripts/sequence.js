@@ -5,7 +5,7 @@ const wait = require("node:timers/promises").setTimeout;
 app.setPath(
   "userData",
   require("fs").mkdtempSync(
-    require("path").join(require("os").tmpdir(), "jiwa-seq-"),
+    require("path").join(require("os").tmpdir(), "stella-seq-"),
   ),
 );
 for (const k of Object.keys(process.env))
@@ -41,7 +41,7 @@ setTimeout(() => fail(Error("timeout")), 18000).unref();
     BrowserWindow.getAllWindows().find((w) =>
       w.webContents.getURL().endsWith(x),
     ).webContents;
-  const hub = find("jiwa.html"),
+  const hub = find("stella.html"),
     bar = find("bar.html");
   await hub.executeJavaScript("pilot.send('send','YouTube kholo')");
   await wait(350);

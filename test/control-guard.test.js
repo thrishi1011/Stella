@@ -249,7 +249,7 @@ test("an approval applies once to the original target and cannot come from model
 });
 test("action approval level is saved and never changes by itself", () => {
   const prefs = { provider: "chatgpt", model: "vision", preferences: "" };
-  // Jiwa is hands-free unless someone chose to review actions.
+  // Stella is hands-free unless someone chose to review actions.
   assert.equal(saveConfig({}, prefs, {}, {}).reviewMode, "never");
   assert.equal(
     saveConfig({ onboarded: true }, prefs, {}, {}).reviewMode,

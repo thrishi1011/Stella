@@ -64,15 +64,15 @@ function paintUpdate(d) {
     available: "Update available",
     manual: "Manual update",
     checking: "Checking for updates…",
-    installing: "Restarting Jiwa…",
+    installing: "Restarting Stella…",
     downloading: "Downloading update",
   };
   const hints = {
-    available: "Click to install and restart Jiwa.",
+    available: "Click to install and restart Stella.",
     current: "Click to check again.",
     waiting: "End your session, then click to restart.",
     downloading:
-      "Jiwa will restart after the download unless a session is active.",
+      "Stella will restart after the download unless a session is active.",
     offline: "Check your connection and click to retry.",
     retry: "Click to retry the installation.",
     manual: "Click to open the release page.",
@@ -140,12 +140,12 @@ function paint(d) {
       matters: "Sensitive actions",
     }[d.review] || "Settings");
   $("hands").hidden = d.review !== "never";
-  // Hey Jiwa and local dictation use Windows speech; the Freefall test needs
+  // Hey Stella and local dictation use Windows speech; the Freefall test needs
   // the developer's Python environment.
   for (const el of all("[data-windows]")) el.hidden = d.windows === false;
   $("demo").hidden = !d.lab;
   if (typeof d.sound === "boolean") $("sound").checked = d.sound;
-  // With a live voice model, Hey Jiwa should start the AI by default.
+  // With a live voice model, Hey Stella should start the AI by default.
   if (
     !modeChosen &&
     d.direct &&

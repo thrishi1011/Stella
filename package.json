@@ -1,5 +1,5 @@
 {
-  "name": "jiwa",
+  "name": "stella",
   "productName": "Stella",
   "version": "0.6.0",
   "private": true,
@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node scripts/start.js",
     "test": "node --test",
-    "pack": "electron-builder --dir --config.appId=app.jiwa.desktop.dev --publish never",
+    "pack": "electron-builder --dir --config.appId=app.stella.desktop.dev --publish never",
     "dist": "electron-builder --publish never",
     "servers": "node scripts/whisper.js && node scripts/llama.js",
     "whisper": "node scripts/whisper.js",
@@ -35,7 +35,7 @@
     "costs": "node scripts/costs.js"
   },
   "build": {
-    "appId": "app.jiwa.desktop",
+    "appId": "app.stella.desktop",
     "files": [
       "app/**",
       "assets/**",
@@ -44,8 +44,8 @@
     "npmRebuild": false,
     "publish": {
       "provider": "github",
-      "owner": "AryaBandhu",
-      "repo": "jiwa",
+      "owner": "thrishi1011",
+      "repo": "Stella",
       "releaseType": "release"
     },
     "mac": {
@@ -111,7 +111,7 @@
         "assets/icon.png"
       ]
     },
-    "artifactName": "Jiwa-${version}-${os}-${arch}.${ext}",
+    "artifactName": "Stella-${version}-${os}-${arch}.${ext}",
     "extraResources": [
       "LICENSE"
     ],
@@ -123,11 +123,11 @@
       "oneClick": true,
       "perMachine": false,
       "packElevateHelper": false,
-      "artifactName": "Jiwa-${version}-win-${arch}-Setup.exe",
+      "artifactName": "Stella-${version}-win-${arch}-Setup.exe",
       "shortcutName": "Stella",
       "uninstallDisplayName": "Stella"
     },
-    "productName": "Jiwa"
+    "productName": "Stella"
   },
   "devDependencies": {
     "@electron/asar": "4.3.4",
@@ -148,11 +148,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AryaBandhu/jiwa.git"
+    "url": "git+https://github.com/thrishi1011/Stella.git"
   },
-  "homepage": "https://github.com/AryaBandhu/jiwa",
+  "homepage": "https://github.com/thrishi1011/Stella",
   "bugs": {
-    "url": "https://github.com/AryaBandhu/jiwa/issues"
+    "url": "https://github.com/thrishi1011/Stella/issues"
   },
   "engines": {
     "node": ">=22.13.0"

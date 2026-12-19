@@ -1,4 +1,4 @@
-# Builds Jiwa for Windows and macOS and attaches the files to a GitHub release.
+# Builds Stella for Windows and macOS and attaches the files to a GitHub release.
 # Push a tag such as v0.6.0, or select an existing tag from the Actions tab.
 name: Release
 
@@ -32,9 +32,9 @@ jobs:
           if gh release view "$TAG" --json isDraft > "$RUNNER_TEMP/release.json"; then
             jq -e '.isDraft' "$RUNNER_TEMP/release.json"
           elif test -f "releases/$TAG.md"; then
-            gh release create "$TAG" --verify-tag --draft --title "Jiwa $TAG" --notes-file "releases/$TAG.md"
+            gh release create "$TAG" --verify-tag --draft --title "Stella $TAG" --notes-file "releases/$TAG.md"
           else
-            gh release create "$TAG" --verify-tag --draft --title "Jiwa $TAG" --generate-notes
+            gh release create "$TAG" --verify-tag --draft --title "Stella $TAG" --generate-notes
           fi
 
   windows:
@@ -58,11 +58,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist
-          cp Jiwa-*-win-x64-Setup.exe Jiwa-Windows-Setup.exe
-          cp Jiwa-*-win-x64.zip Jiwa-Windows-Portable.zip
+          cp Stella-*-win-x64-Setup.exe Stella-Windows-Setup.exe
+          cp Stella-*-win-x64.zip Stella-Windows-Portable.zip
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
-            Jiwa-*-win-x64-Setup.exe Jiwa-*-win-x64-Setup.exe.blockmap latest.yml \
-            Jiwa-*-win-x64.zip Jiwa-Windows-Setup.exe Jiwa-Windows-Portable.zip
+            Stella-*-win-x64-Setup.exe Stella-*-win-x64-Setup.exe.blockmap latest.yml \
+            Stella-*-win-x64.zip Stella-Windows-Setup.exe Stella-Windows-Portable.zip
 
   mac:
     needs: release
@@ -89,9 +89,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist
-          cp Jiwa-*-mac-arm64.dmg Jiwa-Mac-AppleSilicon.dmg
+          cp Stella-*-mac-arm64.dmg Stella-Mac-AppleSilicon.dmg
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
-            Jiwa-*-mac-arm64.dmg Jiwa-*-mac-arm64.zip latest-mac.yml Jiwa-Mac-AppleSilicon.dmg
+            Stella-*-mac-arm64.dmg Stella-*-mac-arm64.zip latest-mac.yml Stella-Mac-AppleSilicon.dmg
 
   publish:
     needs: [windows, mac]
@@ -105,8 +105,8 @@ jobs:
             jq -e --arg v "${TAG#v}" '
               .isDraft and
               ([.assets[] | select(.state == "uploaded" and .size > 0) | .name] as $files |
-                (["Jiwa-\($v)-win-x64-Setup.exe", "Jiwa-\($v)-win-x64-Setup.exe.blockmap",
-                  "Jiwa-\($v)-win-x64.zip", "Jiwa-Windows-Setup.exe", "Jiwa-Windows-Portable.zip",
-                  "Jiwa-\($v)-mac-arm64.dmg", "Jiwa-\($v)-mac-arm64.zip", "Jiwa-Mac-AppleSilicon.dmg",
+                (["Stella-\($v)-win-x64-Setup.exe", "Stella-\($v)-win-x64-Setup.exe.blockmap",
+                  "Stella-\($v)-win-x64.zip", "Stella-Windows-Setup.exe", "Stella-Windows-Portable.zip",
+                  "Stella-\($v)-mac-arm64.dmg", "Stella-\($v)-mac-arm64.zip", "Stella-Mac-AppleSilicon.dmg",
                   "latest.yml", "latest-mac.yml"] - $files | length == 0))'
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest

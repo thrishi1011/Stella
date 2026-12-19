@@ -3,7 +3,7 @@ const path = require("node:path"),
   fs = require("node:fs"),
   { spawn } = require("node:child_process");
 
-const { translateCommand, search } = require("./jiwa-commands");
+const { translateCommand, search } = require("./stella-commands");
 function chrome() {
   for (const key of ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]) {
     const root = process.env[key];
@@ -26,24 +26,24 @@ const script = (name) =>
     .replace("app.asar" + path.sep, "app.asar.unpacked" + path.sep);
 const windows = process.platform === "win32";
 // The offline Freefall test needs the developer's Python environment.
-const labPython = path.resolve(__dirname, "../../.jiwa-env/Scripts/python.exe");
+const labPython = path.resolve(__dirname, "../../.stella-env/Scripts/python.exe");
 function start(adapter) {
   const { nativeTheme } = require("electron");
-  const themePath = path.join(app.getPath("userData"), "jiwa-theme.txt");
+  const themePath = path.join(app.getPath("userData"), "stella-theme.txt");
   const themes = ["system", "dark", "light"];
   try {
     const t = fs.readFileSync(themePath, "utf8");
     if (themes.includes(t)) nativeTheme.themeSource = t;
   } catch {}
-  // A soft chime tells the person Jiwa heard them, like a smart speaker.
-  const soundPath = path.join(app.getPath("userData"), "jiwa-sound.txt");
+  // A soft chime tells the person Stella heard them, like a smart speaker.
+  const soundPath = path.join(app.getPath("userData"), "stella-sound.txt");
   let sound = true;
   try {
     sound = fs.readFileSync(soundPath, "utf8") !== "off";
   } catch {}
   // Save wake preference ("live", "local", or "off") so "Hey Stella" works
   // automatically on launch once a live voice model is ready.
-  const wakePath = path.join(app.getPath("userData"), "jiwa-wake.txt");
+  const wakePath = path.join(app.getPath("userData"), "stella-wake.txt");
   let wakePref = null;
   try {
     const saved = fs.readFileSync(wakePath, "utf8").trim();
@@ -85,7 +85,7 @@ function start(adapter) {
     theme: nativeTheme.themeSource,
     wake: wakeState,
     sound,
-    // Hey Jiwa, dictation and spoken replies use Windows speech.
+    // Hey Stella, dictation and spoken replies use Windows speech.
     windows,
     lab: windows && fs.existsSync(labPython),
   });
@@ -93,10 +93,10 @@ function start(adapter) {
   function chime(kind = "on") {
     if (!sound || pulse.isDestroyed()) return;
     const now = Date.now();
-    // Hey Jiwa followed by the voice session starting is one moment, one sound.
+    // Hey Stella followed by the voice session starting is one moment, one sound.
     if (kind === "on" && now - chimed < 1500) return;
     chimed = now;
-    pulse.webContents.send("jiwa:chime", kind);
+    pulse.webContents.send("stella:chime", kind);
   }
   function disableWake() {
     clearTimeout(idle);
@@ -259,9 +259,9 @@ function start(adapter) {
     backgroundColor: "#090c16",
     autoHideMenuBar: true,
     title: "Stella",
-    icon: path.join(__dirname, "../assets/jiwa.png"),
+    icon: path.join(__dirname, "../assets/stella.png"),
     webPreferences: {
-      preload: path.join(__dirname, "jiwa-preload.js"),
+      preload: path.join(__dirname, "stella-preload.js"),
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
@@ -348,7 +348,7 @@ function start(adapter) {
         }, 700);
     }
     if (!w.isDestroyed())
-      w.webContents.send("jiwa:event", { kind, text, ...state() });
+      w.webContents.send("stella:event", { kind, text, ...state() });
     if (pulse.isDestroyed() || w.isDestroyed()) return;
     if (kind === "stop") {
       pulse.hide();
@@ -373,7 +373,7 @@ function start(adapter) {
       const a = require("electron").screen.getPrimaryDisplay().workArea;
       const [width, height] = pulse.getSize();
       pulse.setPosition(a.x + a.width - width - 8, a.y + a.height - height - 8);
-      pulse.webContents.send("jiwa:pulse", { kind, text });
+      pulse.webContents.send("stella:pulse", { kind, text });
       pulse.showInactive();
       clearTimeout(fade);
       // A question or a pause stays until the next event; news fades.
@@ -381,7 +381,7 @@ function start(adapter) {
       fade = setTimeout(
         () => {
           if (pulse.isDestroyed()) return;
-          pulse.webContents.send("jiwa:pulse", null);
+          pulse.webContents.send("stella:pulse", null);
           fade = setTimeout(() => pulse.isDestroyed() || pulse.hide(), 260);
         },
         keep ? 9000 : kind === "voice" || kind === "wake" ? 4200 : 3200,
@@ -441,7 +441,7 @@ function start(adapter) {
       }
       if (text)
         w.webContents.send(
-          "jiwa:transcript",
+          "stella:transcript",
           prefix + text.slice(0, prefix ? 300 : 1500),
         );
       notify(
@@ -520,7 +520,7 @@ function start(adapter) {
     if (dest === "query") {
       show();
       w.webContents.send(
-        "jiwa:transcript",
+        "stella:transcript",
         /google/i.test(text) ? "Google par " : "YouTube par ",
       );
       notify(
@@ -558,7 +558,7 @@ function start(adapter) {
     }
     return true;
   }
-  ipcMain.handle("jiwa:action", async (e, op, data) => {
+  ipcMain.handle("stella:action", async (e, op, data) => {
     if (
       w.isDestroyed() ||
       e.sender !== w.webContents ||
@@ -703,7 +703,7 @@ function start(adapter) {
     if (!adapter.hidden) show();
     notify("ready", "Windows controller ready");
   });
-  w.loadFile(path.join(__dirname, "jiwa.html"));
+  w.loadFile(path.join(__dirname, "stella.html"));
   maybeAutoWake();
   const occupied = () =>
     !!(openingPage || lab || dictation || pending || speaker);
