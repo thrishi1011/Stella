@@ -495,7 +495,7 @@ const pages = {
         prefs.provider !== "minicpm" &&
         toggles(
           tr("Share button names"),
-          tr("Helps your AI find things. Names can include private text."),
+          tr("On by default. Shares control names, roles and positions (never typed text; secret-like names are dropped)."),
           prefs.shareControls,
           attempt((on) => set("shareControls", on)),
         ),

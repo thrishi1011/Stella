@@ -87,7 +87,7 @@ test("only named, in-bounds controls are eligible and native identities stay pri
     assert.equal(cleanName(s), "");
   assert.equal(cleanName("  검색  "), "검색");
 });
-test("sharing is explicit, and changing a custom destination revokes it", () => {
+test("sharing defaults on for standard providers, stays opt-in for custom, and changing a custom destination revokes it", () => {
   const prefs = {
     provider: "custom",
     model: "vision",
@@ -113,6 +113,7 @@ test("sharing is explicit, and changing a custom destination revokes it", () => 
     ).shareControls,
     false,
   );
+  // Switching to a standard provider uses default on unless explicitly turned off.
   assert.equal(
     saveConfig(
       consent,
@@ -120,8 +121,33 @@ test("sharing is explicit, and changing a custom destination revokes it", () => 
       {},
       {},
     ).shareControls,
+    true,
+  );
+  assert.equal(
+    saveConfig(
+      consent,
+      { ...prefs, provider: "chatgpt", model: "vision", shareControls: false },
+      {},
+      {},
+    ).shareControls,
     false,
   );
+  // minicpm never shares controls even if requested.
+  assert.equal(
+    saveConfig(
+      {},
+      { provider: "minicpm", model: require("../app/providers").defaults.minicpm, preferences: "", shareControls: true },
+      {},
+      {},
+    ).shareControls,
+    false,
+  );
+  // Existing saved config without shareControls key gets default on for standard providers.
+  const { shareControlsDefault } = require("../app/providers");
+  assert.equal(shareControlsDefault("gemini", {}), true);
+  assert.equal(shareControlsDefault("gemini", { shareControls: false }), false);
+  assert.equal(shareControlsDefault("custom", {}), false);
+  assert.equal(shareControlsDefault("minicpm", { shareControls: true }), false);
 });
 test("local detection starts with no wait for the helper, labels are optional", async () => {
   let release;

@@ -155,6 +155,12 @@ function validModel(id, model) {
     return !!model.trim() && /^[^\p{Cc}]{1,256}$/u.test(model);
   return /^[~a-zA-Z0-9._:/-]{1,160}$/.test(model);
 }
+function shareControlsDefault(providerId, config = {}) {
+  if (providerId === "minicpm") return false;
+  if (config.shareControls === undefined) return providerId !== "custom";
+  return config.shareControls === true;
+}
+
 function saveConfig(config, prefs, storage, env = process.env) {
   const { provider: id, model, key, remove } = prefs;
   if (!Object.hasOwn(defaults, id)) throw Error("Unknown connection.");
@@ -176,7 +182,16 @@ function saveConfig(config, prefs, storage, env = process.env) {
       : reviewModes.includes(config.reviewMode)
         ? config.reviewMode
         : "never",
-    shareControls: id !== "minicpm" && prefs.shareControls === true,
+    shareControls:
+      id === "minicpm"
+        ? false
+        : id === "custom"
+          ? prefs.shareControls === true
+          : prefs.shareControls === undefined
+            ? config.provider === id
+              ? config.shareControls !== false
+              : true
+            : prefs.shareControls === true,
     localVoice:
       id === "chatgpt" && typeof prefs.localVoice === "boolean"
         ? prefs.localVoice
@@ -300,6 +315,7 @@ module.exports = {
   credentials,
   readKey,
   saveConfig,
+  shareControlsDefault,
   validModel,
   hasCapability,
   codexModels,

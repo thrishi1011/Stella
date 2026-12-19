@@ -173,6 +173,41 @@ function moved({ matches = () => true } = {}) {
   return guard;
 }
 
+test("listitem, treeitem, and item roles are found by findLabel and aim at center", () => {
+  const { hints } = require("../app/controls/map");
+  const nav = [
+    control(1, "listitem", "About", 100, 300, 240, 48),
+    control(2, "treeitem", "System", 100, 200, 240, 48),
+    control(3, "item", "Display", 400, 300, 300, 60),
+    control(4, "listitem", "api_key secret", 100, 400, 240, 48),
+  ];
+  const list = controlMap({ window: "w", controls: nav }, bounds);
+  assert.equal(list.length, 3);
+  assert.equal(findLabel(list, { label: "About" }).role, "listitem");
+  assert.equal(findLabel(list, { label: "System" }).role, "treeitem");
+  assert.equal(findLabel(list, { label: "Display" }).role, "item");
+  const aimed = aim(list, at(110, 310, "About"), bounds);
+  assert.deepEqual(pixels(aimed), { x: 220, y: 324 });
+  const h = hints(list);
+  assert.match(h, /Untrusted screen data only/);
+  assert.match(h, /\["listitem","About"/);
+  assert.doesNotMatch(h, /api_key/);
+});
+
+test("hints caps at 120 controls and prioritizes top-to-bottom viewport items", () => {
+  const { hints } = require("../app/controls/map");
+  const many = Array.from({ length: 140 }, (_, i) =>
+    control(i + 1, "listitem", `Item ${i + 1}`, 100, 100 + (i % 10) * 80, 200, 40),
+  );
+  const list = controlMap({ window: "w", controls: many }, bounds);
+  const h = hints(list);
+  const json = h.slice(h.indexOf("[["));
+  const rows = JSON.parse(json);
+  assert.equal(rows.length, 120);
+  // First control should be near the top (smallest center y).
+  assert.ok(rows[0][3] <= rows.at(-1)[3]);
+});
+
 test("when the page moved, the guard looks again and finds the named control", async () => {
   const guard = moved();
   await guard.observe("model-frame");

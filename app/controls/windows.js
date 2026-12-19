@@ -47,6 +47,7 @@ public sealed class ActiveWindow {
   [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
   [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, int flags);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, int cmd);
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Pixel point);
   struct Pixel { public int x, y; }
 
@@ -58,7 +59,8 @@ public sealed class ActiveWindow {
   readonly CacheRequest cache = new CacheRequest();
   readonly TreeWalker walker = TreeWalker.ControlViewWalker;
   readonly Stopwatch timer = Stopwatch.StartNew();
-  int remaining = 2400;
+  // Budget: 4000 nodes (raised from 2400) so complex Settings/Chrome trees reach navigation items.
+  int remaining = 4000;
   AutomationElement target;
 
   static string Identity(AutomationElement element, string prefix) {
@@ -113,22 +115,38 @@ public sealed class ActiveWindow {
 
   static string Role(ControlType type) {
     if (Field(type)) return "field";
-    if (type == ControlType.Button) return "button";
+    if (type == ControlType.Button || type == ControlType.SplitButton) return "button";
     if (type == ControlType.Hyperlink) return "link";
     if (type == ControlType.CheckBox) return "checkbox";
     if (type == ControlType.TabItem) return "tab";
     if (type == ControlType.RadioButton) return "radio";
     if (type == ControlType.MenuItem) return "menuitem";
+    if (type == ControlType.ListItem) return "listitem";
+    if (type == ControlType.TreeItem) return "treeitem";
+    if (type == ControlType.DataItem) return "item";
     return null;
   }
 
   AutomationElement Hit(int x, int y) {
     var hwnd = WindowFromPoint(new Pixel { x = x, y = y });
-    if (hwnd == IntPtr.Zero || GetAncestor(hwnd, 2 /* GA_ROOT */) != handle) return null;
+    if (hwnd == IntPtr.Zero) return null;
+    var rootHwnd = GetAncestor(hwnd, 2 /* GA_ROOT */);
+    // Allow same-process or owned popup windows (search suggestions, menus)
+    // while still rejecting controls from any other process.
+    if (rootHwnd != handle) {
+      int hitPid;
+      if (rootHwnd == IntPtr.Zero ||
+          GetWindowThreadProcessId(rootHwnd, out hitPid) == 0 ||
+          hitPid == self ||
+          (hitPid != owner && GetWindow(rootHwnd, 4 /* GW_OWNER */) != handle))
+        return null;
+    }
     var element = AutomationElement.FromPoint(new Point(x, y));
     // A button's caption or icon can be the deepest element at its center.
     for (int i = 0; i < 4 && element != null; i++) {
-      var type = element.Current.ControlType;
+      var cur = element.Current;
+      if (cur.ProcessId <= 0 || cur.ProcessId == self || cur.IsPassword) return null;
+      var type = cur.ControlType;
       if (type != ControlType.Text && type != ControlType.Image) return element;
       element = walker.GetParent(element);
     }
@@ -200,8 +218,10 @@ public sealed class ActiveWindow {
     };
   }
 
+  // Budgets: 4000 nodes, 1200 ms, 160 controls. Large enough for Windows
+  // Settings and Chrome navigation without stalling the input pipeline.
   bool Done() {
-    return remaining <= 0 || timer.ElapsedMilliseconds >= 750 || controls.Count >= 96;
+    return remaining <= 0 || timer.ElapsedMilliseconds >= 1200 || controls.Count >= 160;
   }
 
   public void Walk() { Visit(root, 0); }
@@ -284,6 +304,9 @@ const roles = new Set([
   "menuitem",
   "switch",
   "field",
+  "listitem",
+  "treeitem",
+  "item",
 ]);
 const token = (value) =>
   typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
@@ -309,7 +332,7 @@ function snapshotData(value) {
   if (
     !token(value?.window) ||
     !Array.isArray(value.controls) ||
-    value.controls.length > 96
+    value.controls.length > 160
   )
     return null;
   const controls = value.controls.map(item).filter(Boolean);
@@ -424,7 +447,7 @@ function createAdapter(start = process.platform === "win32" && spawn) {
         child.stdout.setEncoding("utf8").on("data", async (chunk) => {
           if (done) return;
           buffer += chunk;
-          if (checking || buffer.length > 96 * 1024 || result !== undefined)
+          if (checking || buffer.length > 160 * 1024 || result !== undefined)
             return cancel();
           if (!buffer.includes("\n")) return;
           try {
@@ -564,7 +587,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
       proc.stdout.setEncoding("utf8").on("data", (chunk) => {
         if (child !== proc) return;
         buffer += chunk;
-        if (buffer.length > 96 * 1024) return resetWorker();
+        if (buffer.length > 160 * 1024) return resetWorker();
         for (;;) {
           const idx = buffer.indexOf("\n");
           if (idx === -1) break;
@@ -633,7 +656,7 @@ while ($null -ne ($line = [Console]::ReadLine())) {
 
     if (inFlight) resetWorker();
     const cold = !ready;
-    const timeout = press ? 1850 : reading ? (cold ? 4200 : 2000) : cold ? 3500 : 1500;
+    const timeout = press ? 1850 : reading ? (cold ? 4200 : 2500) : cold ? 3500 : 1500;
     const deadline = performance.now() + timeout;
 
     if (!(await waitReady(Math.max(500, deadline - performance.now()), signal))) {

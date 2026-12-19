@@ -487,8 +487,8 @@ const korean = {
   "Slower mouse": "느린 마우스",
   "So you can follow along": "움직임을 따라 볼 수 있게",
   "Share button names": "버튼 이름 공유",
-  "Helps your AI find things. Names can include private text.":
-    "AI가 항목을 찾는 데 도움이 됩니다. 이름에 개인 정보가 포함될 수 있습니다.",
+  "On by default. Shares control names, roles and positions (never typed text; secret-like names are dropped).":
+    "기본으로 켜져 있습니다. 컨트롤 이름, 역할 및 위치를 공유합니다(입력한 텍스트는 공유하지 않으며 비밀 같은 이름은 제외됨).",
   Updates: "업데이트",
   "Set up again": "다시 설정하기",
   "These happen right away, without your AI.": "AI 없이 바로 실행됩니다.",
@@ -1193,8 +1193,8 @@ const simplifiedChinese = {
   "Slower mouse": "放慢鼠标",
   "So you can follow along": "方便你看清操作",
   "Share button names": "共享按钮名称",
-  "Helps your AI find things. Names can include private text.":
-    "帮助 AI 找到内容。名称可能包含私人文字。",
+  "On by default. Shares control names, roles and positions (never typed text; secret-like names are dropped).":
+    "默认开启。共享控件名称、角色和位置（不共享输入文本；类似密钥的名称会被过滤）。",
   Updates: "更新",
   "Set up again": "重新设置",
   "These happen right away, without your AI.": "这些会立即执行，无需 AI。",
@@ -1952,8 +1952,8 @@ const traditionalChinese = {
   "Slower mouse": "放慢滑鼠",
   "So you can follow along": "方便你看清操作",
   "Share button names": "分享按鈕名稱",
-  "Helps your AI find things. Names can include private text.":
-    "協助 AI 找到內容。名稱可能包含私人文字。",
+  "On by default. Shares control names, roles and positions (never typed text; secret-like names are dropped).":
+    "預設開啟。共用控制項名稱、角色與位置（不共用輸入文字；類似金鑰的名稱會被過濾）。",
   Updates: "更新",
   "Set up again": "重新設定",
   "These happen right away, without your AI.": "這些會立即執行，不需 AI。",

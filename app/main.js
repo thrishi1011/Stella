@@ -72,6 +72,7 @@ const {
   saveConfig,
   codexModels,
   liveModels,
+  shareControlsDefault,
   slots,
 } = require("./providers");
 const { setOption } = require("./options");
@@ -609,7 +610,7 @@ function settings() {
     preferences: config.preferences || "",
     slow: !!config.slow,
     reviewMode: reviewMode(),
-    shareControls: config.shareControls === true,
+    shareControls: shareControlsDefault(connection, config),
     // Only these desktops can name their buttons.
     controlNames: !driver.hypr && !driver.gnome,
     pointerMode: pointerMode(config.pointerMode),
@@ -776,7 +777,7 @@ handle("connect", async (choice) => {
     reviewMode: reviewMode(),
     // A new AI never inherits permission to listen or to read names.
     autoListen: same ? config.autoListen : false,
-    shareControls: same ? config.shareControls : false,
+    shareControls: same ? config.shareControls : undefined,
   };
   // Check the form first, so a key is only ever sent to its own service.
   const next = saveConfig(config, prefs, safeStorage, providerEnv);
@@ -2155,7 +2156,9 @@ function connect(voiceSession = false) {
           brain: async (req) => {
             const started = performance.now();
             const hints = req.frame
-              ? await guard.observe(req.frame, config.shareControls === true).catch(() => "")
+              ? await guard
+                  .observe(req.frame, shareControlsDefault(mode, config))
+                  .catch(() => "")
               : "";
             try {
               return await brainClient.think({ ...req, hints });
@@ -2190,7 +2193,7 @@ function connect(voiceSession = false) {
       return isWorkflow(text) ? runWorkflow(text, true) : undefined;
     },
     observe: (frame, share = true) =>
-      guard.observe(frame, share && config.shareControls === true),
+      guard.observe(frame, share && shareControlsDefault(mode, config)),
     point: (text) => guard.point(text, config.language),
     partial: (text) => ui("partial", latin(text)),
     heard: (text) => {

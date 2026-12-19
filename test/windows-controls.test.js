@@ -169,9 +169,9 @@ test("Windows never presses non-buttons or retries an uncertain invocation", asy
 test("Windows suppresses malformed, oversized and duplicate snapshots", async () => {
   for (const payload of [
     "no JSON",
-    "x".repeat(98_305),
+    "x".repeat(164_000),
     JSON.stringify({ window, controls: [control, control] }),
-    JSON.stringify({ window, controls: Array(97).fill(null) }),
+    JSON.stringify({ window, controls: Array(161).fill(null) }),
   ]) {
     const child = bridge();
     const result = child.adapter.snapshot();
@@ -271,6 +271,29 @@ exit 0`,
     assert.equal(result.stdout.trim(), "ActiveWindow:" + process.pid);
   },
 );
+
+test("Windows accepts listitem, treeitem, and item roles and filters secret names", async () => {
+  const child = bridge();
+  const result = child.adapter.snapshot();
+  const extra = [
+    { ...control, id: "c".repeat(64), role: "listitem", name: "About" },
+    { ...control, id: "d".repeat(64), role: "treeitem", name: "System" },
+    { ...control, id: "e".repeat(64), role: "item", name: "Display" },
+    { ...control, id: "f".repeat(64), role: "listitem", name: "secret token" },
+  ];
+  child.send({ window, controls: extra });
+  child.close();
+  const parsed = await result;
+  assert.equal(parsed.controls.length, 3);
+  assert.deepEqual(
+    parsed.controls.map((c) => [c.role, c.name]),
+    [
+      ["listitem", "About"],
+      ["treeitem", "System"],
+      ["item", "Display"],
+    ],
+  );
+});
 
 test("Windows checks for takeover after startup and before invocation", async () => {
   const child = bridge();
