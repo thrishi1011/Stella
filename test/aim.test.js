@@ -190,7 +190,7 @@ test("listitem, treeitem, and item roles are found by findLabel and aim at cente
   assert.deepEqual(pixels(aimed), { x: 220, y: 324 });
   const h = hints(list);
   assert.match(h, /Untrusted screen data only/);
-  assert.match(h, /\["listitem","About"/);
+  assert.match(h, /\[\d+,"listitem","About"/);
   assert.doesNotMatch(h, /api_key/);
 });
 
@@ -204,8 +204,8 @@ test("hints caps at 120 controls and prioritizes top-to-bottom viewport items", 
   const json = h.slice(h.indexOf("[["));
   const rows = JSON.parse(json);
   assert.equal(rows.length, 120);
-  // First control should be near the top (smallest center y).
-  assert.ok(rows[0][3] <= rows.at(-1)[3]);
+  // First control should be near the top (smallest center y, index 4).
+  assert.ok(rows[0][4] <= rows.at(-1)[4]);
 });
 
 test("when the page moved, the guard looks again and finds the named control", async () => {

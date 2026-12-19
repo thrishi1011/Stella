@@ -1228,6 +1228,7 @@ async function media(kind, arg) {
 }
 async function grab(kind, arg) {
   if (driver.gnome && kind === "record") shared();
+  if (compositor && kind === "annotate") return arg?.image || "";
   if (compositor && kind !== "record") {
     let img = await capture();
     const { width, height } = img.getSize();
@@ -1337,6 +1338,7 @@ function doing({ action, text }) {
     {
       move: "Moving the mouse",
       click: "Clicking",
+      click_id: "Clicking",
       double_click: "Clicking",
       right_click: "Clicking",
       type: "Typing",
@@ -1470,6 +1472,10 @@ async function execute(steps, localOnly, resolveStep) {
         await check();
         if (!s) continue;
         validate([s]);
+      }
+      if (!localOnly && !retargeted && s.action === "click_id") {
+        s = guard.resolveId(s);
+        if (token !== epoch) throw Error("Cancelled");
       }
       const a = s.action;
       const inspectNext = () => {
@@ -2194,6 +2200,23 @@ function connect(voiceSession = false) {
     },
     observe: (frame, share = true) =>
       guard.observe(frame, share && shareControlsDefault(mode, config)),
+    annotate: async (frame) => {
+      if (
+        !frame ||
+        typeof frame !== "string" ||
+        !frame.startsWith("data:image/") ||
+        !shareControlsDefault(mode, config)
+      )
+        return frame;
+      const boxes = guard.latestMarks(frame);
+      if (!boxes.length) return frame;
+      try {
+        const marked = await media("annotate", { image: frame, marks: boxes });
+        return marked && typeof marked === "string" ? marked : frame;
+      } catch {
+        return frame;
+      }
+    },
     point: (text) => guard.point(text, config.language),
     partial: (text) => ui("partial", latin(text)),
     heard: (text) => {

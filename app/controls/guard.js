@@ -1,6 +1,8 @@
 const { setTimeout: wait } = require("node:timers/promises");
 const {
   controlMap,
+  numberControls,
+  markBoxes,
   hints,
   hit,
   pointTarget,
@@ -236,10 +238,57 @@ class Guard {
       this.access.close();
       return "";
     }
-    const current = (this.observation = { frame, map: this.map() });
+    const current = (this.observation = {
+      frame,
+      map: this.map(),
+      numbered: null,
+    });
     if (!share) return "";
     const controls = await current.map;
-    return this.observation === current ? hints(controls) : "";
+    if (this.observation !== current) return "";
+    current.numbered = numberControls(controls);
+    return hints(controls);
+  }
+  latestMarks(frame) {
+    const current = this.observation;
+    if (!current?.numbered?.length) return [];
+    if (frame !== undefined && current.frame !== frame) return [];
+    return markBoxes(current.numbered);
+  }
+  // Convert a numbered click_id into a normal click/double_click/right_click
+  // at the control's center so it flows through the full Guard review and
+  // recheck pipeline. Reject stale or unknown IDs without clicking.
+  resolveId(step) {
+    if (step?.action !== "click_id") return step;
+    const current = this.observation;
+    if (!current?.numbered?.length || !current.map)
+      throw new Changed(
+        "No current numbered controls for this screen. Look again and use a fresh id.",
+      );
+    const match = current.numbered.find((item) => item.id === step.id);
+    if (!match)
+      throw new Changed(
+        "Unknown control id " +
+          step.id +
+          ". Look again and choose an id listed in the latest hints.",
+      );
+    const action =
+      step.button === "right"
+        ? "right_click"
+        : step.count === 2
+          ? "double_click"
+          : "click";
+    const resolved = {
+      ...step,
+      action,
+      x: match.x,
+      y: match.y,
+      target: match.name,
+    };
+    delete resolved.id;
+    delete resolved.button;
+    delete resolved.count;
+    return resolved;
   }
   // Put a model's click on the control it named, or on the middle of the
   // control it already hit. Uses the same local accessibility read as the

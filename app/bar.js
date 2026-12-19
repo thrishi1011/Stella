@@ -483,7 +483,50 @@ function capture() {
   return opening;
 }
 const frameCanvas = document.createElement("canvas");
+const markCanvas = document.createElement("canvas");
+async function annotateFrame(imageData, boxes) {
+  if (!Array.isArray(boxes) || !boxes.length || typeof imageData !== "string")
+    return imageData;
+  const img = new Image();
+  await new Promise((resolve, reject) => {
+    img.onload = resolve;
+    img.onerror = () => reject(Error("Failed to decode frame for annotation"));
+    img.src = imageData;
+  });
+  const width = img.naturalWidth || img.width;
+  const height = img.naturalHeight || img.height;
+  if (!width || !height) return imageData;
+  if (markCanvas.width !== width) markCanvas.width = width;
+  if (markCanvas.height !== height) markCanvas.height = height;
+  const ctx = markCanvas.getContext("2d");
+  ctx.drawImage(img, 0, 0, width, height);
+  const fontSize = Math.max(10, Math.min(14, Math.round(height / 75)));
+  ctx.font = `bold ${fontSize}px sans-serif`;
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "center";
+  for (const box of boxes) {
+    if (!Number.isInteger(box?.id)) continue;
+    const x = (box.left * width) / 1000;
+    const y = (box.top * height) / 1000;
+    const bw = Math.max(2, (box.w * width) / 1000);
+    const bh = Math.max(2, (box.h * height) / 1000);
+    ctx.strokeStyle = "rgba(255, 80, 40, 0.8)";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(x, y, bw, bh);
+    const label = String(box.id);
+    const tw = Math.max(fontSize + 4, ctx.measureText(label).width + 6);
+    const th = fontSize + 4;
+    const lx = Math.min(Math.max(0, x), width - tw);
+    const ly = Math.min(Math.max(0, y), height - th);
+    ctx.fillStyle = "rgba(210, 45, 20, 0.9)";
+    ctx.fillRect(lx, ly, tw, th);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(label, lx + tw / 2, ly + th / 2 + 0.5);
+  }
+  return markCanvas.toDataURL("image/jpeg", 0.8);
+}
 async function media(kind, arg, fresh = false) {
+  if (kind === "annotate") return annotateFrame(arg?.image, arg?.marks);
   if (fresh) {
     // Bind every GNOME recording to a new verified source. Leave the voice
     // session and any newer recording alone on failure or cancellation.

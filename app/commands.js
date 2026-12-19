@@ -271,6 +271,7 @@ const actions = [
   "open_url",
   "move",
   "click",
+  "click_id",
   "double_click",
   "right_click",
   "scroll",
@@ -307,6 +308,24 @@ const tool = {
             y: number,
             w: number,
             h: number,
+            id: {
+              type: "integer",
+              minimum: 1,
+              maximum: 200,
+              description:
+                "For click_id: numeric control id from the numbered screenshot and hints list.",
+            },
+            button: {
+              type: "string",
+              enum: ["left", "right"],
+              description: "For click_id: mouse button (default left).",
+            },
+            count: {
+              type: "integer",
+              minimum: 1,
+              maximum: 2,
+              description: "For click_id: click count 1 or 2 (default 1).",
+            },
             text: {
               type: "string",
               description:
@@ -407,6 +426,16 @@ function validate(steps) {
       (!Number.isFinite(s.seconds) || s.seconds < 1 || s.seconds > 10)
     )
       throw Error("Wait 1–10 seconds");
+    if (a === "click_id") {
+      if (!Number.isInteger(s.id) || s.id < 1 || s.id > 200)
+        throw Error("Invalid control id");
+      if (s.button !== undefined && !["left", "right"].includes(s.button))
+        throw Error("Invalid mouse button");
+      if (s.count !== undefined && s.count !== 1 && s.count !== 2)
+        throw Error("Invalid click count");
+      if (s.button === "right" && s.count === 2)
+        throw Error("Cannot double right-click");
+    }
     if (
       ["move", "label", "line", "box", "copy_region"].includes(a) ||
       x != null ||

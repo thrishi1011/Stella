@@ -387,9 +387,15 @@ class Gemini {
     if (this.turn !== turn) return;
     turn.observed = true;
     turn.preparing = false;
+    let imageData = data;
+    if (data && this.annotate && this.screen.previous?.startsWith(jpeg)) {
+      const marked = await this.annotate(this.screen.previous);
+      if (this.turn !== turn) return;
+      if (marked?.startsWith(jpeg)) imageData = marked.slice(jpeg.length);
+    }
     for (const message of this.wire.text(
       hint ? hint + "\n" + text : text,
-      data,
+      imageData,
     ))
       this.send(message);
   }
@@ -886,9 +892,15 @@ class Gemini {
       const hint = this.observe && (await this.observe(this.screen.previous));
       if (this.turn !== turn) return;
       if (hint) results.at(-1).response.output += "\n" + hint;
+      let imageData = data;
+      if (data && this.annotate && this.screen.previous?.startsWith(jpeg)) {
+        const marked = await this.annotate(this.screen.previous);
+        if (this.turn !== turn) return;
+        if (marked?.startsWith(jpeg)) imageData = marked.slice(jpeg.length);
+      }
       turn.pending = null;
       this.deadline(turn);
-      for (const message of this.wire.results(results, data))
+      for (const message of this.wire.results(results, imageData))
         this.send(message);
     } catch (e) {
       if (this.turn === turn) throw e;

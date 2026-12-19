@@ -70,7 +70,7 @@ test("only named, in-bounds controls are eligible and native identities stay pri
   assert.equal(list.length, 1);
   assert.equal(hit(list, 500, 500).target.control, button);
   assert.equal(hit([...list, ...list], 500, 500), null);
-  assert.match(hints(list), /\["button","Search",500,500\]/);
+  assert.match(hints(list), /\[1,"button","Search",500,500\]/);
   assert.doesNotMatch(hints(list), /private-window|local-only-id|example/);
   for (const s of [
     "user@test.org",
